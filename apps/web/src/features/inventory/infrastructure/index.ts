@@ -1,0 +1,3 @@
+// Infrastructure: SupabaseInventoryRepository
+
+export {};
