@@ -11,15 +11,17 @@ import {
   ChevronRight,
 } from 'lucide-react';
 import Link from 'next/link';
+import { SkeletonCard } from '@/components/ui/skeleton';
+import { createClient } from '@/lib/supabase/client';
 
 interface StoreSettings {
   id: string;
   name: string;
   slug: string;
-  type: 'Retail' | 'Warehouse' | 'Kiosk' | 'Food Truck' | 'Popup';
+  type: string;
   city: string;
   state: string;
-  status: 'Active' | 'Inactive';
+  status: string;
   manager: string;
   taxRate: number;
   markup: number;
@@ -27,69 +29,6 @@ interface StoreSettings {
   currency: string;
   openingHours: string;
 }
-
-const stores: StoreSettings[] = [
-  {
-    id: '1',
-    name: 'Downtown Bakery',
-    slug: 'downtown-bakery',
-    type: 'Retail',
-    city: 'New York',
-    state: 'NY',
-    status: 'Active',
-    manager: 'Alice Johnson',
-    taxRate: 8.5,
-    markup: 40,
-    lowStockThreshold: 20,
-    currency: 'USD',
-    openingHours: 'Mon-Sat 7AM-9PM, Sun 8AM-6PM',
-  },
-  {
-    id: '2',
-    name: 'Mall Kiosk',
-    slug: 'mall-kiosk',
-    type: 'Kiosk',
-    city: 'Los Angeles',
-    state: 'CA',
-    status: 'Active',
-    manager: 'Bob Martinez',
-    taxRate: 9.25,
-    markup: 55,
-    lowStockThreshold: 15,
-    currency: 'USD',
-    openingHours: 'Mon-Sun 10AM-9PM',
-  },
-  {
-    id: '3',
-    name: 'Central Warehouse',
-    slug: 'central-warehouse',
-    type: 'Warehouse',
-    city: 'Chicago',
-    state: 'IL',
-    status: 'Active',
-    manager: 'Carol Chen',
-    taxRate: 0,
-    markup: 25,
-    lowStockThreshold: 50,
-    currency: 'USD',
-    openingHours: 'Mon-Fri 6AM-8PM',
-  },
-  {
-    id: '4',
-    name: 'Food Truck #1',
-    slug: 'food-truck-1',
-    type: 'Food Truck',
-    city: 'Austin',
-    state: 'TX',
-    status: 'Inactive',
-    manager: 'David Kim',
-    taxRate: 6.75,
-    markup: 60,
-    lowStockThreshold: 10,
-    currency: 'USD',
-    openingHours: 'Wed-Sun 11AM-8PM',
-  },
-];
 
 const typeColors: Record<string, string> = {
   Retail: 'bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-400',
@@ -101,16 +40,44 @@ const typeColors: Record<string, string> = {
 
 const typeOptions = ['All', 'Retail', 'Warehouse', 'Kiosk', 'Food Truck', 'Popup'];
 
-import { SkeletonCard } from '@/components/ui/skeleton';
-
 function StoresSettingsContent() {
   const [loaded, setLoaded] = useState(false);
+  const [stores, setStores] = useState<StoreSettings[]>([]);
   const [search, setSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState('All');
 
   useEffect(() => {
-    const timer = setTimeout(() => setLoaded(true), 800);
-    return () => clearTimeout(timer);
+    async function load() {
+      try {
+        const supabase = createClient();
+        const { data: storesData } = await supabase
+          .from('stores')
+          .select('*')
+          .order('name');
+        if (storesData) {
+          setStores(storesData.map((s) => ({
+            id: s.id,
+            name: s.name,
+            slug: s.slug || '',
+            type: s.store_type || 'Retail',
+            city: s.city || '',
+            state: s.state || '',
+            status: s.is_active ? 'Active' : 'Inactive',
+            manager: s.manager_id || '',
+            taxRate: 0,
+            markup: 0,
+            lowStockThreshold: 20,
+            currency: 'INR',
+            openingHours: '',
+          })));
+        }
+      } catch {
+        // silent
+      } finally {
+        setLoaded(true);
+      }
+    }
+    load();
   }, []);
 
   const filtered = stores.filter((s) => {
@@ -189,7 +156,7 @@ function StoresSettingsContent() {
         </div>
         <div className="rounded-xl border bg-card p-5 shadow-sm">
           <p className="text-sm text-muted-foreground">Combined Revenue (MTD)</p>
-          <p className="mt-1 text-3xl font-bold text-foreground">$84,250</p>
+          <p className="mt-1 text-3xl font-bold text-foreground">₹84,250</p>
         </div>
       </div>
 
@@ -245,25 +212,6 @@ function StoresSettingsContent() {
                 <div className="flex items-center gap-2 text-muted-foreground">
                   <MapPin className="h-3.5 w-3.5 shrink-0" />
                   <span>{store.city}, {store.state}</span>
-                </div>
-                <div className="flex items-center gap-2 text-muted-foreground">
-                  <Store className="h-3.5 w-3.5 shrink-0" />
-                  <span>Manager: {store.manager}</span>
-                </div>
-              </div>
-
-              <div className="mt-4 grid grid-cols-3 gap-3 rounded-lg bg-muted/50 p-3 text-xs">
-                <div>
-                  <p className="text-muted-foreground">Tax Rate</p>
-                  <p className="font-medium text-foreground">{store.taxRate}%</p>
-                </div>
-                <div>
-                  <p className="text-muted-foreground">Markup</p>
-                  <p className="font-medium text-foreground">{store.markup}%</p>
-                </div>
-                <div>
-                  <p className="text-muted-foreground">Low Stock</p>
-                  <p className="font-medium text-foreground">&lt;{store.lowStockThreshold}</p>
                 </div>
               </div>
 

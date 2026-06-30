@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import {
   Save,
@@ -13,8 +13,9 @@ import {
 import { cn } from '@bakeryos/ui';
 import { Tabs, TabList, Tab, TabPanel } from '@/components/ui/tabs';
 import { Input, Select, Textarea } from '@/components/ui/input';
-import { Toggle } from '@/components/ui/toggle';
 import { useToast } from '@/components/ui/toast';
+import { createClient } from '@/lib/supabase/client';
+import { createEmployee } from '@/lib/supabase/actions';
 
 interface NewEmployeeData {
   email: string;
@@ -23,29 +24,18 @@ interface NewEmployeeData {
   primaryStore: string;
   additionalStores: string[];
   jobTitle: string;
-  sendInvitation: boolean;
   phone: string;
   dateOfBirth: string;
   address: string;
   emergencyContact: string;
   emergencyPhone: string;
-  employeeCode: string;
   hireDate: string;
   hourlyRate: string;
   salary: string;
   notes: string;
 }
 
-const roles = ['Admin', 'Manager', 'Staff'];
-
-const stores = [
-  { value: 'downtown-bakery', label: 'Downtown Bakery' },
-  { value: 'westside-wh', label: 'Westside Warehouse' },
-  { value: 'airport-kiosk', label: 'Airport Kiosk' },
-  { value: 'central-cafe', label: 'Central Cafe' },
-  { value: 'east-side-bakery', label: 'East Side Bakery' },
-  { value: 'mall-outlet', label: 'Mall Outlet' },
-];
+const roles = ['admin', 'manager', 'staff'];
 
 const tabs = [
   { value: 'account', label: 'Account', icon: User },
@@ -78,15 +68,17 @@ function AccountTab({
   data,
   onChange,
   errors,
+  allStores,
 }: {
   data: NewEmployeeData;
   onChange: (updates: Partial<NewEmployeeData>) => void;
   errors: Record<string, string>;
+  allStores: { id: string; name: string }[];
 }) {
-  const toggleAdditionalStore = (storeValue: string) => {
-    const stores = data.additionalStores.includes(storeValue)
-      ? data.additionalStores.filter((s) => s !== storeValue)
-      : [...data.additionalStores, storeValue];
+  const toggleAdditionalStore = (storeId: string) => {
+    const stores = data.additionalStores.includes(storeId)
+      ? data.additionalStores.filter((s) => s !== storeId)
+      : [...data.additionalStores, storeId];
     onChange({ additionalStores: stores });
   };
 
@@ -117,7 +109,7 @@ function AccountTab({
           <option value="">Select role</option>
           {roles.map((r) => (
             <option key={r} value={r}>
-              {r}
+              {r.charAt(0).toUpperCase() + r.slice(1)}
             </option>
           ))}
         </Select>
@@ -128,9 +120,9 @@ function AccountTab({
           error={errors.primaryStore}
         >
           <option value="">Select store</option>
-          {stores.map((s) => (
-            <option key={s.value} value={s.value}>
-              {s.label}
+          {allStores.map((s) => (
+            <option key={s.id} value={s.id}>
+              {s.name}
             </option>
           ))}
         </Select>
@@ -139,12 +131,12 @@ function AccountTab({
             Additional Stores
           </p>
           <div className="grid gap-2 sm:grid-cols-2">
-            {stores.filter((s) => s.value !== data.primaryStore).map((store) => (
+            {allStores.filter((s) => s.id !== data.primaryStore).map((store) => (
               <label
-                key={store.value}
+                key={store.id}
                 className={cn(
                   'flex cursor-pointer items-center gap-3 rounded-lg border px-4 py-3 text-sm transition-colors',
-                  data.additionalStores.includes(store.value)
+                  data.additionalStores.includes(store.id)
                     ? 'border-primary bg-primary/5'
                     : 'border-border hover:border-muted-foreground/50',
                 )}
@@ -152,20 +144,20 @@ function AccountTab({
                 <div
                   className={cn(
                     'flex h-5 w-5 items-center justify-center rounded border transition-colors',
-                    data.additionalStores.includes(store.value)
+                    data.additionalStores.includes(store.id)
                       ? 'border-primary bg-primary text-primary-foreground'
                       : 'border-input',
                   )}
                 >
-                  {data.additionalStores.includes(store.value) && (
+                  {data.additionalStores.includes(store.id) && (
                     <Check className="h-3 w-3" />
                   )}
                 </div>
-                <span className="text-foreground">{store.label}</span>
+                <span className="text-foreground">{store.name}</span>
                 <input
                   type="checkbox"
-                  checked={data.additionalStores.includes(store.value)}
-                  onChange={() => toggleAdditionalStore(store.value)}
+                  checked={data.additionalStores.includes(store.id)}
+                  onChange={() => toggleAdditionalStore(store.id)}
                   className="sr-only"
                 />
               </label>
@@ -178,13 +170,6 @@ function AccountTab({
           onChange={(e) => onChange({ jobTitle: e.target.value })}
           placeholder="Baker / Cashier / Manager"
         />
-        <div className="flex items-center rounded-lg border border-border p-4">
-          <Toggle
-            checked={data.sendInvitation}
-            onChange={(v) => onChange({ sendInvitation: v })}
-            label="Send Invitation"
-          />
-        </div>
       </div>
     </div>
   );
@@ -251,11 +236,6 @@ function EmploymentTab({
     <div className="space-y-8">
       <div className="grid gap-6 sm:grid-cols-2">
         <Input
-          label="Employee Code"
-          value={data.employeeCode}
-          disabled
-        />
-        <Input
           label="Hire Date"
           type="date"
           value={data.hireDate}
@@ -302,13 +282,11 @@ function NewEmployeeForm() {
     primaryStore: '',
     additionalStores: [],
     jobTitle: '',
-    sendInvitation: true,
     phone: '',
     dateOfBirth: '',
     address: '',
     emergencyContact: '',
     emergencyPhone: '',
-    employeeCode: 'EMP-009',
     hireDate: '',
     hourlyRate: '',
     salary: '',
@@ -317,6 +295,22 @@ function NewEmployeeForm() {
   const [saving, setSaving] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const { showToast } = useToast();
+  const [allStores, setAllStores] = useState<{ id: string; name: string }[]>([]);
+
+  useEffect(() => {
+    async function loadStores() {
+      const supabase = createClient();
+      const { data: storesData } = await supabase
+        .from('stores')
+        .select('id, name')
+        .is('deleted_at', null)
+        .order('name');
+      if (storesData) {
+        setAllStores(storesData);
+      }
+    }
+    loadStores();
+  }, []);
 
   const updateField = useCallback((updates: Partial<NewEmployeeData>) => {
     setData((prev) => ({ ...prev, ...updates }));
@@ -336,15 +330,35 @@ function NewEmployeeForm() {
     return Object.keys(errs).length === 0;
   }, [data]);
 
-  const handleSave = useCallback(() => {
+  const handleSave = useCallback(async () => {
     if (!validate()) return;
     setSaving(true);
-    setTimeout(() => {
-      setSaving(false);
+    try {
+      await createEmployee({
+        email: data.email,
+        full_name: data.fullName,
+        role: data.role,
+        job_title: data.jobTitle || undefined,
+        hire_date: data.hireDate || undefined,
+        hourly_rate: data.hourlyRate ? parseFloat(data.hourlyRate) : undefined,
+        salary: data.salary ? parseFloat(data.salary) : undefined,
+        notes: data.notes || undefined,
+        phone: data.phone || undefined,
+        date_of_birth: data.dateOfBirth || undefined,
+        address: data.address || undefined,
+        emergency_contact: data.emergencyContact || undefined,
+        emergency_phone: data.emergencyPhone || undefined,
+        primary_store_id: data.primaryStore || undefined,
+        additional_store_ids: data.additionalStores.length > 0 ? data.additionalStores : undefined,
+      });
       showToast('success', 'Employee created successfully!');
       router.push('/employees');
-    }, 1000);
-  }, [validate, showToast, router]);
+    } catch (err) {
+      showToast('error', `Failed to create: ${err instanceof Error ? err.message : 'Unknown error'}`);
+    } finally {
+      setSaving(false);
+    }
+  }, [data, validate, showToast, router]);
 
   return (
     <div className="rounded-xl border bg-card shadow-sm">
@@ -367,7 +381,7 @@ function NewEmployeeForm() {
 
         <div className="p-6">
           <TabPanel value="account">
-            <AccountTab data={data} onChange={updateField} errors={errors} />
+            <AccountTab data={data} onChange={updateField} errors={errors} allStores={allStores} />
           </TabPanel>
           <TabPanel value="personal">
             <PersonalTab data={data} onChange={updateField} />

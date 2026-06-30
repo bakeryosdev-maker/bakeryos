@@ -37,29 +37,39 @@ export function useAuth() {
 
   const signIn = useCallback(async (email: string, password: string) => {
     setState({ loading: true, error: null });
+    console.log('[AUTH] signIn starting...', { email });
     try {
-      const { error } = await supabase.auth.signInWithPassword({ email, password });
-      if (error) throw error;
-      router.push('/');
+      const { data, error } = await supabase.auth.signInWithPassword({ email, password });
+      console.log('[AUTH] signInWithPassword result:', {
+        hasError: !!error,
+        errorMessage: error?.message,
+        hasSession: !!data?.session,
+        hasUser: !!data?.user,
+        cookies: document.cookie,
+      });
+      if (error) {
+        console.error('[AUTH] signIn error:', error);
+        setState({ loading: false, error: getAuthErrorMessage(error) });
+        return;
+      }
+      console.log('[AUTH] navigating to / ...');
+      router.replace('/');
+      console.log('[AUTH] router.replace called');
     } catch (err) {
-      const message = getAuthErrorMessage(err);
-      setState({ loading: false, error: message });
-      throw err;
+      console.error('[AUTH] signIn exception:', err);
+      setState({ loading: false, error: getAuthErrorMessage(err) });
     }
   }, [supabase, router]);
 
   const signOut = useCallback(async () => {
     setState({ loading: true, error: null });
-    try {
-      const { error } = await supabase.auth.signOut();
-      if (error) throw error;
-      router.push('/login');
-      router.refresh();
-    } catch (err) {
-      const message = getAuthErrorMessage(err);
-      setState({ loading: false, error: message });
-      throw err;
+    const { error } = await supabase.auth.signOut();
+    if (error) {
+      setState({ loading: false, error: getAuthErrorMessage(error) });
+      return;
     }
+    router.push('/login');
+    router.refresh();
   }, [supabase, router]);
 
   return {

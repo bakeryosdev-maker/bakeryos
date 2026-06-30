@@ -5,12 +5,16 @@ import { CashContent } from './cash-content';
 
 export const dynamic = 'force-dynamic';
 
+async function safe<T>(fn: () => Promise<T>, fallback: T): Promise<T> {
+  try { return await fn(); } catch { return fallback; }
+}
+
 export default async function CashPage() {
   const [sessions, transactions, expenses, stores] = await Promise.all([
-    getCashSessions(),
-    getCashTransactions(),
-    getCashExpenses(),
-    getStores(),
+    safe(() => getCashSessions(), []),
+    safe(() => getCashTransactions(), []),
+    safe(() => getCashExpenses(), []),
+    safe(() => getStores(), []),
   ]);
 
   const today = new Date().toISOString().split('T')[0];

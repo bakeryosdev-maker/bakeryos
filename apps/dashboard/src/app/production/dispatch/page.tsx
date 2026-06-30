@@ -2,28 +2,19 @@
 
 import { useState, useEffect } from 'react';
 import Link from 'next/link';
-import { Plus, Search, Truck, ChevronRight } from 'lucide-react';
+import { Plus, Search, Truck } from 'lucide-react';
 import { cn } from '@bakeryos/ui';
+import { createClient } from '@/lib/supabase/client';
+
 interface DispatchEntry {
   id: string;
-  dispatchNumber: string;
-  storeName: string;
-  destinationStoreName: string;
+  dispatch_number: string;
+  store_name: string;
+  destination_store_name: string;
   status: 'pending' | 'dispatched' | 'in_transit' | 'delivered' | 'cancelled';
-  dispatchedAt: string;
-  itemCount: number;
+  dispatched_at: string;
+  item_count: number;
 }
-
-const dispatches: DispatchEntry[] = [
-  { id: '1', dispatchNumber: 'DSP-001', storeName: 'Downtown Bakery', destinationStoreName: 'Westside Warehouse', status: 'pending', dispatchedAt: '2026-06-21', itemCount: 3 },
-  { id: '2', dispatchNumber: 'DSP-002', storeName: 'Westside Warehouse', destinationStoreName: 'Central Cafe', status: 'dispatched', dispatchedAt: '2026-06-20', itemCount: 5 },
-  { id: '3', dispatchNumber: 'DSP-003', storeName: 'Downtown Bakery', destinationStoreName: 'Mall Outlet', status: 'in_transit', dispatchedAt: '2026-06-19', itemCount: 2 },
-  { id: '4', dispatchNumber: 'DSP-004', storeName: 'Central Cafe', destinationStoreName: 'East Side Bakery', status: 'delivered', dispatchedAt: '2026-06-18', itemCount: 4 },
-  { id: '5', dispatchNumber: 'DSP-005', storeName: 'East Side Bakery', destinationStoreName: 'Airport Kiosk', status: 'cancelled', dispatchedAt: '2026-06-17', itemCount: 1 },
-  { id: '6', dispatchNumber: 'DSP-006', storeName: 'Mall Outlet', destinationStoreName: 'Downtown Bakery', status: 'pending', dispatchedAt: '2026-06-16', itemCount: 6 },
-  { id: '7', dispatchNumber: 'DSP-007', storeName: 'Central Cafe', destinationStoreName: 'Westside Warehouse', status: 'dispatched', dispatchedAt: '2026-06-15', itemCount: 3 },
-  { id: '8', dispatchNumber: 'DSP-008', storeName: 'Airport Kiosk', destinationStoreName: 'Mall Outlet', status: 'delivered', dispatchedAt: '2026-06-14', itemCount: 2 },
-];
 
 const statuses = ['All', 'pending', 'dispatched', 'in_transit', 'delivered', 'cancelled'];
 
@@ -65,16 +56,37 @@ function Skeleton() {
 
 function DispatchList() {
   const [loading, setLoading] = useState(true);
+  const [dispatches, setDispatches] = useState<DispatchEntry[]>([]);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('All');
 
   useEffect(() => {
-    const timer = setTimeout(() => setLoading(false), 800);
-    return () => clearTimeout(timer);
+    const supabase = createClient();
+    async function fetchDispatches() {
+      const { data, error } = await supabase
+        .from('dispatches')
+        .select('id, dispatch_number, status, dispatched_at, store:stores!dispatches_store_id_fkey(name), dest:stores!dispatches_destination_store_id_fkey(name), items:dispatch_items(id)')
+        .is('deleted_at', null)
+        .order('created_at', { ascending: false });
+
+      if (!error && data) {
+        setDispatches(data.map((d: Record<string, unknown>) => ({
+          id: d.id as string,
+          dispatch_number: d.dispatch_number as string,
+          store_name: (d.store as Record<string, unknown> | null)?.name as string ?? '—',
+          destination_store_name: (d.dest as Record<string, unknown> | null)?.name as string ?? '—',
+          status: d.status as DispatchEntry['status'],
+          dispatched_at: d.dispatched_at as string ?? '',
+          item_count: Array.isArray(d.items) ? d.items.length : 0,
+        })));
+      }
+      setLoading(false);
+    }
+    fetchDispatches();
   }, []);
 
   const filtered = dispatches.filter((d) => {
-    const matchSearch = !search || d.dispatchNumber.toLowerCase().includes(search.toLowerCase());
+    const matchSearch = !search || d.dispatch_number.toLowerCase().includes(search.toLowerCase());
     const matchStatus = statusFilter === 'All' || d.status === statusFilter;
     return matchSearch && matchStatus;
   });
@@ -142,18 +154,18 @@ function DispatchList() {
               <tr key={d.id} className="transition-colors hover:bg-muted/30">
                 <td className="whitespace-nowrap px-4 py-3">
                   <Link href={`/production/dispatch/${d.id}`} className="text-sm font-medium text-primary transition-colors hover:text-primary/80">
-                    {d.dispatchNumber}
+                    {d.dispatch_number}
                   </Link>
                 </td>
-                <td className="whitespace-nowrap px-4 py-3 text-sm text-foreground">{d.storeName}</td>
-                <td className="whitespace-nowrap px-4 py-3 text-sm text-foreground">{d.destinationStoreName}</td>
-                <td className="whitespace-nowrap px-4 py-3 text-right text-sm text-foreground">{d.itemCount}</td>
+                <td className="whitespace-nowrap px-4 py-3 text-sm text-foreground">{d.store_name}</td>
+                <td className="whitespace-nowrap px-4 py-3 text-sm text-foreground">{d.destination_store_name}</td>
+                <td className="whitespace-nowrap px-4 py-3 text-right text-sm text-foreground">{d.item_count}</td>
                 <td className="whitespace-nowrap px-4 py-3">
                   <span className={cn('inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium', statusBadge[d.status])}>
                     {d.status.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())}
                   </span>
                 </td>
-                <td className="whitespace-nowrap px-4 py-3 text-sm text-muted-foreground">{d.dispatchedAt}</td>
+                <td className="whitespace-nowrap px-4 py-3 text-sm text-muted-foreground">{d.dispatched_at ? new Date(d.dispatched_at).toLocaleDateString() : '—'}</td>
               </tr>
             ))}
             {filtered.length === 0 && (

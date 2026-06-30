@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import Link from 'next/link';
 import { useAuth } from '@/hooks/use-auth';
 import { Input } from '@/components/ui/input';
@@ -8,6 +8,19 @@ import { Input } from '@/components/ui/input';
 export function LoginForm() {
   const { signIn, loading, error, clearError } = useAuth();
   const [showPassword, setShowPassword] = useState(false);
+  const [elapsed, setElapsed] = useState(0);
+  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  useEffect(() => {
+    if (loading) {
+      setElapsed(0);
+      timerRef.current = setInterval(() => setElapsed((s) => s + 1), 1000);
+    } else {
+      if (timerRef.current) clearInterval(timerRef.current);
+      setElapsed(0);
+    }
+    return () => { if (timerRef.current) clearInterval(timerRef.current); };
+  }, [loading]);
 
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -15,11 +28,7 @@ export function LoginForm() {
     const formData = new FormData(e.currentTarget);
     const email = formData.get('email') as string;
     const password = formData.get('password') as string;
-    try {
-      await signIn(email, password);
-    } catch {
-      // error is handled by useAuth
-    }
+    await signIn(email, password);
   }
 
   return (
@@ -76,7 +85,7 @@ export function LoginForm() {
       <button
         type="submit"
         disabled={loading}
-        className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-lg bg-amber-600 px-4 text-sm font-medium text-white transition-colors hover:bg-amber-700 disabled:pointer-events-none disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500"
+        className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-lg bg-amber-600 px-4 text-sm font-medium text-white transition-colors hover:bg-amber-700 disabled:pointer-events-none disabled:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500"
       >
         {loading && (
           <svg className="h-4 w-4 animate-spin" viewBox="0 0 24 24" fill="none">
@@ -84,8 +93,14 @@ export function LoginForm() {
             <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
           </svg>
         )}
-        {loading ? 'Signing in...' : 'Sign In'}
+        {loading ? `Signing in... ${elapsed}s` : 'Sign In'}
       </button>
+
+      {loading && elapsed >= 10 && (
+        <p className="text-center text-xs text-muted-foreground">
+          Supabase server is responding slowly. Please wait...
+        </p>
+      )}
 
       <div className="flex items-center justify-between text-sm">
         <Link href="/signup" className="font-medium text-amber-600 hover:text-amber-500">

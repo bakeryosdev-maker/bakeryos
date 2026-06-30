@@ -3,47 +3,34 @@
 import { useState, useEffect } from 'react';
 import { AlertTriangle, ArrowUpDown, Package, Wrench, Leaf } from 'lucide-react';
 import { cn } from '@bakeryos/ui';
+import { createClient } from '@/lib/supabase/client';
+
 interface VarianceEntry {
   id: string;
-  batchNumber: string;
-  recipe: string;
-  type: 'Ingredient' | 'Labor' | 'Overhead' | 'Yield';
-  expected: number;
-  actual: number;
-  variance: number;
-  variancePercent: number;
+  batch_number: string;
+  recipe_name: string;
+  variance_type: string;
+  expected_value: number;
+  actual_value: number;
+  variance_amount: number;
+  variance_percentage: number;
   reason: string;
 }
 
-const varianceData: VarianceEntry[] = [
-  { id: '1', batchNumber: 'B-2026-001', recipe: 'Classic Sourdough', type: 'Ingredient', expected: 4200, actual: 4480, variance: 280, variancePercent: 6.67, reason: 'Flour price increase' },
-  { id: '2', batchNumber: 'B-2026-002', recipe: 'Butter Croissant', type: 'Labor', expected: 2000, actual: 2200, variance: 200, variancePercent: 10.00, reason: 'Overtime due to staff shortage' },
-  { id: '3', batchNumber: 'B-2026-003', recipe: 'Chocolate Chip Cookies', type: 'Overhead', expected: 950, actual: 980, variance: 30, variancePercent: 3.16, reason: '' },
-  { id: '4', batchNumber: 'B-2026-004', recipe: 'Blueberry Muffins', type: 'Ingredient', expected: 5100, actual: 5230, variance: 130, variancePercent: 2.55, reason: '' },
-  { id: '5', batchNumber: 'B-2026-005', recipe: 'Cinnamon Roll Dough', type: 'Yield', expected: 6800, actual: 6520, variance: -280, variancePercent: -4.12, reason: 'Higher dough hydration reduced yield' },
-  { id: '6', batchNumber: 'B-2026-006', recipe: 'Banana Bread', type: 'Labor', expected: 1600, actual: 1680, variance: 80, variancePercent: 5.00, reason: '' },
-  { id: '7', batchNumber: 'B-2026-007', recipe: 'Fudgy Brownies', type: 'Overhead', expected: 1150, actual: 1320, variance: 170, variancePercent: 14.78, reason: 'Unexpected equipment maintenance' },
-  { id: '8', batchNumber: 'B-2026-008', recipe: 'Apple Pie Filling', type: 'Yield', expected: 9850, actual: 9850, variance: 0, variancePercent: 0.00, reason: '' },
-];
-
-const varianceTypes = ['All', 'Ingredient', 'Labor', 'Overhead', 'Yield'] as const;
-
-const totalVariance = 1850;
-const batchesWithVariance = 3;
-const avgVariancePercent = 4.2;
+const varianceTypes = ['All', 'ingredient', 'labor', 'overhead', 'yield'] as const;
 
 const typeIcons: Record<string, React.ComponentType<{ className?: string }>> = {
-  Ingredient: Package,
-  Labor: Wrench,
-  Overhead: ArrowUpDown,
-  Yield: Leaf,
+  ingredient: Package,
+  labor: Wrench,
+  overhead: ArrowUpDown,
+  yield: Leaf,
 };
 
 const typeColors: Record<string, string> = {
-  Ingredient: 'bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400',
-  Labor: 'bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-400',
-  Overhead: 'bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-400',
-  Yield: 'bg-purple-100 text-purple-700 dark:bg-purple-900/30 dark:text-purple-400',
+  ingredient: 'bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400',
+  labor: 'bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-400',
+  overhead: 'bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-400',
+  yield: 'bg-purple-100 text-purple-700 dark:bg-purple-900/30 dark:text-purple-400',
 };
 
 function formatCurrency(amount: number): string {
@@ -85,15 +72,55 @@ function Skeleton() {
 
 function VariancesList() {
   const [loading, setLoading] = useState(true);
+  const [varianceData, setVarianceData] = useState<VarianceEntry[]>([]);
   const [typeFilter, setTypeFilter] = useState('All');
+  const [stats, setStats] = useState({ totalVariance: 0, batchesWithVariance: 0, avgVariancePercent: 0 });
 
   useEffect(() => {
-    const timer = setTimeout(() => setLoading(false), 800);
-    return () => clearTimeout(timer);
+    const supabase = createClient();
+    async function fetchVariances() {
+      const { data, error } = await supabase
+        .from('production_variances')
+        .select('id, variance_type, expected_value, actual_value, variance_amount, variance_percentage, reason, batch:production_batches(id, batch_number, recipe:recipes(name))')
+        .is('deleted_at', null)
+        .order('created_at', { ascending: false });
+
+      if (!error && data) {
+        const entries = data.map((v: Record<string, unknown>) => {
+          const batch = v.batch as Record<string, unknown> | null;
+          const recipe = batch?.recipe as Record<string, unknown> | null;
+          return {
+            id: v.id as string,
+            batch_number: (batch?.batch_number as string) ?? '—',
+            recipe_name: (recipe?.name as string) ?? '—',
+            variance_type: v.variance_type as string,
+            expected_value: (v.expected_value as number) ?? 0,
+            actual_value: (v.actual_value as number) ?? 0,
+            variance_amount: (v.variance_amount as number) ?? 0,
+            variance_percentage: (v.variance_percentage as number) ?? 0,
+            reason: (v.reason as string) ?? '',
+          };
+        });
+        setVarianceData(entries);
+
+        const totalVariance = entries.reduce((s, e) => s + Math.abs(e.variance_amount), 0);
+        const batchIds = new Set(entries.filter((e) => e.variance_amount !== 0).map((e) => e.batch_number));
+        const avgPct = entries.length > 0
+          ? entries.reduce((s, e) => s + Math.abs(e.variance_percentage), 0) / entries.length
+          : 0;
+        setStats({
+          totalVariance,
+          batchesWithVariance: batchIds.size,
+          avgVariancePercent: Math.round(avgPct * 100) / 100,
+        });
+      }
+      setLoading(false);
+    }
+    fetchVariances();
   }, []);
 
   const filtered = varianceData.filter((entry) => {
-    return typeFilter === 'All' || entry.type === typeFilter;
+    return typeFilter === 'All' || entry.variance_type === typeFilter;
   });
 
   if (loading) return <Skeleton />;
@@ -110,7 +137,7 @@ function VariancesList() {
               <p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
                 Total Variance
               </p>
-              <p className="text-xl font-bold text-foreground">{formatCurrency(totalVariance)}</p>
+              <p className="text-xl font-bold text-foreground">{formatCurrency(stats.totalVariance)}</p>
             </div>
           </div>
         </div>
@@ -123,7 +150,7 @@ function VariancesList() {
               <p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
                 Batches with Variance
               </p>
-              <p className="text-xl font-bold text-foreground">{batchesWithVariance}</p>
+              <p className="text-xl font-bold text-foreground">{stats.batchesWithVariance}</p>
             </div>
           </div>
         </div>
@@ -136,7 +163,7 @@ function VariancesList() {
               <p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
                 Avg Variance %
               </p>
-              <p className="text-xl font-bold text-foreground">{avgVariancePercent}%</p>
+              <p className="text-xl font-bold text-foreground">{stats.avgVariancePercent}%</p>
             </div>
           </div>
         </div>
@@ -154,7 +181,7 @@ function VariancesList() {
                 : 'bg-muted text-muted-foreground hover:bg-muted/80',
             )}
           >
-            {type === 'All' ? 'All' : type}
+            {type === 'All' ? 'All' : type.charAt(0).toUpperCase() + type.slice(1)}
           </button>
         ))}
       </div>
@@ -175,8 +202,8 @@ function VariancesList() {
           </thead>
           <tbody className="divide-y divide-border">
             {filtered.map((entry) => {
-              const isHighVariance = Math.abs(entry.variancePercent) > 5;
-              const TypeIcon = typeIcons[entry.type];
+              const isHighVariance = Math.abs(entry.variance_percentage) > 5;
+              const TypeIcon = typeIcons[entry.variance_type];
               return (
                 <tr
                   key={entry.id}
@@ -185,30 +212,30 @@ function VariancesList() {
                     isHighVariance && 'bg-destructive/5 dark:bg-yellow-950/20',
                   )}
                 >
-                  <td className="whitespace-nowrap px-4 py-3 text-sm font-mono text-foreground">{entry.batchNumber}</td>
-                  <td className="whitespace-nowrap px-4 py-3 text-sm font-medium text-foreground">{entry.recipe}</td>
+                  <td className="whitespace-nowrap px-4 py-3 text-sm font-mono text-foreground">{entry.batch_number}</td>
+                  <td className="whitespace-nowrap px-4 py-3 text-sm font-medium text-foreground">{entry.recipe_name}</td>
                   <td className="whitespace-nowrap px-4 py-3">
                     <span className={cn(
                       'inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium',
-                      typeColors[entry.type],
+                      typeColors[entry.variance_type] || 'bg-gray-100 text-gray-700',
                     )}>
                       {TypeIcon && <TypeIcon className="h-3 w-3" />}
-                      {entry.type}
+                      {entry.variance_type.charAt(0).toUpperCase() + entry.variance_type.slice(1)}
                     </span>
                   </td>
-                  <td className="whitespace-nowrap px-4 py-3 text-right text-sm tabular-nums text-foreground">{formatCurrency(entry.expected)}</td>
-                  <td className="whitespace-nowrap px-4 py-3 text-right text-sm tabular-nums text-foreground">{formatCurrency(entry.actual)}</td>
+                  <td className="whitespace-nowrap px-4 py-3 text-right text-sm tabular-nums text-foreground">{formatCurrency(entry.expected_value)}</td>
+                  <td className="whitespace-nowrap px-4 py-3 text-right text-sm tabular-nums text-foreground">{formatCurrency(entry.actual_value)}</td>
                   <td className={cn(
                     'whitespace-nowrap px-4 py-3 text-right text-sm font-medium tabular-nums',
-                    entry.variance > 0 ? 'text-destructive' : entry.variance < 0 ? 'text-green-600 dark:text-green-400' : 'text-foreground',
+                    entry.variance_amount > 0 ? 'text-destructive' : entry.variance_amount < 0 ? 'text-green-600 dark:text-green-400' : 'text-foreground',
                   )}>
-                    {entry.variance > 0 ? '+' : ''}{formatCurrency(entry.variance)}
+                    {entry.variance_amount > 0 ? '+' : ''}{formatCurrency(entry.variance_amount)}
                   </td>
                   <td className={cn(
                     'whitespace-nowrap px-4 py-3 text-right text-sm tabular-nums',
                     isHighVariance ? 'text-destructive font-medium' : 'text-foreground',
                   )}>
-                    {entry.variancePercent > 0 ? '+' : ''}{entry.variancePercent.toFixed(2)}%
+                    {entry.variance_percentage > 0 ? '+' : ''}{entry.variance_percentage.toFixed(2)}%
                   </td>
                   <td className="whitespace-nowrap px-4 py-3 text-sm text-muted-foreground max-w-[200px] truncate">
                     {entry.reason || '—'}

@@ -22,6 +22,8 @@ import { Tabs, TabList, Tab, TabPanel } from '@/components/ui/tabs';
 import { Input, Select, Textarea } from '@/components/ui/input';
 import { Toggle } from '@/components/ui/toggle';
 import { useToast } from '@/components/ui/toast';
+import { createClient } from '@/lib/supabase/client';
+import { updateEmployee, updateEmployeeStores, updateEmployeeShifts } from '@/lib/supabase/actions';
 
 interface DayHours {
   open: string;
@@ -32,65 +34,47 @@ interface DayHours {
 type WeekHours = Record<string, DayHours>;
 
 interface TimeEntry {
-  date: string;
-  clockIn: string;
-  clockOut: string;
-  duration: string;
-}
-
-interface ActivityLog {
-  action: string;
-  timestamp: string;
-  details: string;
+  id: string;
+  clock_in: string;
+  clock_out: string | null;
+  notes: string | null;
 }
 
 interface EmployeeData {
   id: string;
-  code: string;
-  name: string;
+  employee_code: string;
+  full_name: string;
   email: string;
   phone: string;
-  dateOfBirth: string;
+  date_of_birth: string;
   address: string;
   role: string;
-  primaryStore: string;
-  additionalStores: string[];
-  jobTitle: string;
-  hireDate: string;
-  status: string;
-  hourlyRate: number;
+  job_title: string;
+  hire_date: string;
+  is_active: boolean;
+  hourly_rate: number;
   salary: number;
   notes: string;
-  lastLogin: string;
-  invitationStatus: string;
-  hours: WeekHours;
-  recentTime: TimeEntry[];
-  activityLog: ActivityLog[];
-  weeklyHours: number;
-  monthlyHours: number;
-  totalHours: number;
+  last_login_at: string;
+  invitation_status: string;
+  emergency_contact: string;
+  emergency_phone: string;
+  primary_store_id: string;
+  additional_store_ids: string[];
+  stores: { store_id: string; is_primary: boolean }[];
+  shifts: { day_of_week: string; start_time: string; end_time: string; is_recurring: boolean }[];
+  time_entries: TimeEntry[];
 }
 
-const roles = ['Admin', 'Manager', 'Staff'];
-
-const employeeStatuses = ['Pending', 'Invited', 'Active', 'Suspended'];
-
-const stores = [
-  { value: 'downtown-bakery', label: 'Downtown Bakery' },
-  { value: 'westside-wh', label: 'Westside Warehouse' },
-  { value: 'airport-kiosk', label: 'Airport Kiosk' },
-  { value: 'central-cafe', label: 'Central Cafe' },
-  { value: 'east-side-bakery', label: 'East Side Bakery' },
-  { value: 'mall-outlet', label: 'Mall Outlet' },
-];
+const roles = ['admin', 'manager', 'staff'];
 
 const dayNames = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 
 const statusColors: Record<string, string> = {
-  Active: 'bg-green-500',
-  Pending: 'bg-yellow-500',
-  Invited: 'bg-blue-500',
-  Suspended: 'bg-red-500',
+  active: 'bg-green-500',
+  pending: 'bg-yellow-500',
+  invited: 'bg-blue-500',
+  suspended: 'bg-red-500',
 };
 
 function buildDefaultHours(): WeekHours {
@@ -106,43 +90,65 @@ function buildDefaultHours(): WeekHours {
   return hours;
 }
 
-function buildMockEmployee(id: string): EmployeeData {
+function hoursFromShifts(shifts: EmployeeData['shifts']): WeekHours {
+  const hours = buildDefaultHours();
+  for (const shift of shifts) {
+    if (dayNames.includes(shift.day_of_week)) {
+      hours[shift.day_of_week] = {
+        open: shift.start_time?.substring(0, 5) ?? '08:00',
+        close: shift.end_time?.substring(0, 5) ?? '20:00',
+        closed: false,
+      };
+    }
+  }
+  return hours;
+}
+
+async function fetchEmployee(id: string): Promise<EmployeeData | null> {
+  const supabase = createClient();
+  const { data: emp, error: empError } = await supabase
+    .from('employees')
+    .select('*, stores:employee_stores(store_id, is_primary), shifts:employee_shifts(*), time_entries:employee_time_entries(*)')
+    .eq('id', id)
+    .is('deleted_at', null)
+    .single();
+
+  if (empError || !emp) return null;
+
+  const { data: profile } = await supabase
+    .from('profiles')
+    .select('full_name')
+    .eq('id', id)
+    .single();
+
+  const stores = emp.stores ?? [];
+  const primaryStore = stores.find((s: { is_primary: boolean }) => s.is_primary);
+  const additionalStores = stores.filter((s: { is_primary: boolean }) => !s.is_primary).map((s: { store_id: string }) => s.store_id);
+
   return {
-    id,
-    code: `EMP-${id.padStart(3, '0')}`,
-    name: 'Alice Johnson',
-    email: 'alice@bakeryos.com',
-    phone: '+1 (212) 555-0101',
-    dateOfBirth: '1990-05-15',
-    address: '123 Baker Street, Apt 4B\nNew York, NY 10001',
-    role: 'Admin',
-    primaryStore: 'downtown-bakery',
-    additionalStores: ['central-cafe'],
-    jobTitle: 'General Manager',
-    hireDate: '2024-01-15',
-    status: 'Active',
-    hourlyRate: 35.0,
-    salary: 72000,
-    notes: 'Key holder for all locations. Has completed food safety certification.',
-    lastLogin: '2026-06-21 09:15 AM',
-    invitationStatus: 'Accepted',
-    hours: buildDefaultHours(),
-    weeklyHours: 32,
-    monthlyHours: 128,
-    totalHours: 1840,
-    recentTime: [
-      { date: '2026-06-21', clockIn: '08:00', clockOut: '16:30', duration: '8h 30m' },
-      { date: '2026-06-20', clockIn: '09:00', clockOut: '17:15', duration: '8h 15m' },
-      { date: '2026-06-19', clockIn: '08:30', clockOut: '17:00', duration: '8h 30m' },
-      { date: '2026-06-18', clockIn: '08:00', clockOut: '16:45', duration: '8h 45m' },
-      { date: '2026-06-17', clockIn: '09:15', clockOut: '18:00', duration: '8h 45m' },
-    ],
-    activityLog: [
-      { action: 'Password changed', timestamp: '2026-06-15 14:30', details: 'Password reset via admin panel' },
-      { action: 'Role updated', timestamp: '2026-06-10 11:00', details: 'Promoted from Manager to Admin' },
-      { action: 'Store assigned', timestamp: '2026-06-01 09:00', details: 'Added to Central Cafe' },
-      { action: 'Account created', timestamp: '2024-01-15 08:00', details: 'Employee account created via onboarding' },
-    ],
+    id: emp.id,
+    employee_code: emp.employee_code ?? '',
+    full_name: profile?.full_name ?? emp.email ?? '',
+    email: emp.email ?? '',
+    phone: emp.phone ?? '',
+    date_of_birth: emp.date_of_birth ?? '',
+    address: emp.address ?? '',
+    role: emp.role ?? 'staff',
+    job_title: emp.job_title ?? '',
+    hire_date: emp.hire_date ?? '',
+    is_active: emp.is_active ?? true,
+    hourly_rate: emp.hourly_rate ?? 0,
+    salary: emp.salary ?? 0,
+    notes: emp.notes ?? '',
+    last_login_at: emp.last_login_at ?? '',
+    invitation_status: emp.invitation_status ?? 'pending',
+    emergency_contact: emp.emergency_contact ?? '',
+    emergency_phone: emp.emergency_phone ?? '',
+    primary_store_id: primaryStore?.store_id ?? '',
+    additional_store_ids: additionalStores,
+    stores: stores,
+    shifts: emp.shifts ?? [],
+    time_entries: emp.time_entries ?? [],
   };
 }
 
@@ -187,7 +193,7 @@ function ProfileTab({
       <div className="flex items-center gap-6">
         <div className="relative flex h-20 w-20 items-center justify-center rounded-full bg-primary/10">
           <span className="text-2xl font-bold text-primary">
-            {data.name.split(' ').map((n) => n[0]).join('')}
+            {data.full_name.split(' ').map((n) => n[0]).join('')}
           </span>
           <button
             type="button"
@@ -198,21 +204,21 @@ function ProfileTab({
           </button>
         </div>
         <div>
-          <p className="text-lg font-semibold text-foreground">{data.name}</p>
-          <p className="text-sm text-muted-foreground">{data.code}</p>
+          <p className="text-lg font-semibold text-foreground">{data.full_name}</p>
+          <p className="text-sm text-muted-foreground">{data.employee_code}</p>
         </div>
       </div>
 
       <div className="grid gap-6 sm:grid-cols-2">
         <Input
           label="Employee Code"
-          value={data.code}
+          value={data.employee_code}
           disabled
         />
         <Input
           label="Full Name"
-          value={data.name}
-          onChange={(e) => onChange({ name: e.target.value })}
+          value={data.full_name}
+          onChange={(e) => onChange({ full_name: e.target.value })}
         />
         <Input
           label="Email"
@@ -229,8 +235,8 @@ function ProfileTab({
         <Input
           label="Date of Birth"
           type="date"
-          value={data.dateOfBirth}
-          onChange={(e) => onChange({ dateOfBirth: e.target.value })}
+          value={data.date_of_birth}
+          onChange={(e) => onChange({ date_of_birth: e.target.value })}
         />
         <div className="sm:col-span-2">
           <Textarea
@@ -248,15 +254,17 @@ function ProfileTab({
 function EmploymentTab({
   data,
   onChange,
+  allStores,
 }: {
   data: EmployeeData;
   onChange: (updates: Partial<EmployeeData>) => void;
+  allStores: { id: string; name: string }[];
 }) {
-  const toggleAdditionalStore = (storeValue: string) => {
-    const stores = data.additionalStores.includes(storeValue)
-      ? data.additionalStores.filter((s) => s !== storeValue)
-      : [...data.additionalStores, storeValue];
-    onChange({ additionalStores: stores });
+  const toggleAdditionalStore = (storeId: string) => {
+    const current = data.additional_store_ids.includes(storeId)
+      ? data.additional_store_ids.filter((s) => s !== storeId)
+      : [...data.additional_store_ids, storeId];
+    onChange({ additional_store_ids: current });
   };
 
   return (
@@ -269,18 +277,19 @@ function EmploymentTab({
         >
           {roles.map((r) => (
             <option key={r} value={r}>
-              {r}
+              {r.charAt(0).toUpperCase() + r.slice(1)}
             </option>
           ))}
         </Select>
         <Select
           label="Primary Store"
-          value={data.primaryStore}
-          onChange={(e) => onChange({ primaryStore: e.target.value })}
+          value={data.primary_store_id}
+          onChange={(e) => onChange({ primary_store_id: e.target.value })}
         >
-          {stores.map((s) => (
-            <option key={s.value} value={s.value}>
-              {s.label}
+          <option value="">Select store</option>
+          {allStores.map((s) => (
+            <option key={s.id} value={s.id}>
+              {s.name}
             </option>
           ))}
         </Select>
@@ -289,12 +298,12 @@ function EmploymentTab({
             Additional Stores
           </p>
           <div className="grid gap-2 sm:grid-cols-2">
-            {stores.filter((s) => s.value !== data.primaryStore).map((store) => (
+            {allStores.filter((s) => s.id !== data.primary_store_id).map((store) => (
               <label
-                key={store.value}
+                key={store.id}
                 className={cn(
                   'flex cursor-pointer items-center gap-3 rounded-lg border px-4 py-3 text-sm transition-colors',
-                  data.additionalStores.includes(store.value)
+                  data.additional_store_ids.includes(store.id)
                     ? 'border-primary bg-primary/5'
                     : 'border-border hover:border-muted-foreground/50',
                 )}
@@ -302,20 +311,20 @@ function EmploymentTab({
                 <div
                   className={cn(
                     'flex h-5 w-5 items-center justify-center rounded border transition-colors',
-                    data.additionalStores.includes(store.value)
+                    data.additional_store_ids.includes(store.id)
                       ? 'border-primary bg-primary text-primary-foreground'
                       : 'border-input',
                   )}
                 >
-                  {data.additionalStores.includes(store.value) && (
+                  {data.additional_store_ids.includes(store.id) && (
                     <span className="text-xs">&#10003;</span>
                   )}
                 </div>
-                <span className="text-foreground">{store.label}</span>
+                <span className="text-foreground">{store.name}</span>
                 <input
                   type="checkbox"
-                  checked={data.additionalStores.includes(store.value)}
-                  onChange={() => toggleAdditionalStore(store.value)}
+                  checked={data.additional_store_ids.includes(store.id)}
+                  onChange={() => toggleAdditionalStore(store.id)}
                   className="sr-only"
                 />
               </label>
@@ -324,33 +333,29 @@ function EmploymentTab({
         </div>
         <Input
           label="Job Title"
-          value={data.jobTitle}
-          onChange={(e) => onChange({ jobTitle: e.target.value })}
+          value={data.job_title}
+          onChange={(e) => onChange({ job_title: e.target.value })}
         />
         <Input
           label="Hire Date"
           type="date"
-          value={data.hireDate}
-          onChange={(e) => onChange({ hireDate: e.target.value })}
+          value={data.hire_date}
+          onChange={(e) => onChange({ hire_date: e.target.value })}
         />
-        <Select
-          label="Employee Status"
-          value={data.status}
-          onChange={(e) => onChange({ status: e.target.value })}
-        >
-          {employeeStatuses.map((s) => (
-            <option key={s} value={s}>
-              {s}
-            </option>
-          ))}
-        </Select>
+        <div className="flex items-center rounded-lg border border-border p-4">
+          <Toggle
+            checked={data.is_active}
+            onChange={(v) => onChange({ is_active: v })}
+            label="Active Employee"
+          />
+        </div>
         <Input
           label="Hourly Rate"
           type="number"
           min={0}
           step={0.01}
-          value={data.hourlyRate}
-          onChange={(e) => onChange({ hourlyRate: parseFloat(e.target.value) || 0 })}
+          value={data.hourly_rate}
+          onChange={(e) => onChange({ hourly_rate: parseFloat(e.target.value) || 0 })}
         />
         <Input
           label="Salary"
@@ -374,26 +379,6 @@ function EmploymentTab({
 }
 
 function SecurityTab({ data }: { data: EmployeeData }) {
-  const [resetting, setResetting] = useState(false);
-  const [resending, setResending] = useState(false);
-  const { showToast } = useToast();
-
-  const handlePasswordReset = () => {
-    setResetting(true);
-    setTimeout(() => {
-      setResetting(false);
-      showToast('success', 'Password reset link generated successfully!');
-    }, 800);
-  };
-
-  const handleResendInvitation = () => {
-    setResending(true);
-    setTimeout(() => {
-      setResending(false);
-      showToast('success', 'Invitation resent to alice@bakeryos.com');
-    }, 800);
-  };
-
   return (
     <div className="space-y-8">
       <div className="grid gap-6 sm:grid-cols-2">
@@ -402,7 +387,7 @@ function SecurityTab({ data }: { data: EmployeeData }) {
             Last Login
           </p>
           <p className="rounded-lg border border-input bg-background px-3 py-2.5 text-sm text-muted-foreground">
-            {data.lastLogin}
+            {data.last_login_at || 'Never'}
           </p>
         </div>
         <div>
@@ -413,70 +398,13 @@ function SecurityTab({ data }: { data: EmployeeData }) {
             <span
               className={cn(
                 'h-2 w-2 rounded-full',
-                statusColors[data.invitationStatus === 'Accepted' ? 'Active' : 'Pending'],
+                statusColors[data.invitation_status] ?? 'bg-gray-500',
               )}
             />
             <span className="text-sm text-foreground">
-              {data.invitationStatus}
+              {data.invitation_status ? data.invitation_status.charAt(0).toUpperCase() + data.invitation_status.slice(1) : 'Unknown'}
             </span>
           </div>
-        </div>
-      </div>
-
-      <div className="flex flex-wrap gap-3">
-        <button
-          onClick={handlePasswordReset}
-          disabled={resetting}
-          className={cn(
-            'inline-flex items-center gap-2 rounded-lg border border-input bg-background px-4 py-2 text-sm font-medium text-foreground transition-colors hover:bg-muted',
-            'disabled:cursor-not-allowed disabled:opacity-50',
-          )}
-        >
-          {resetting ? (
-            <Loader2 className="h-4 w-4 animate-spin" />
-          ) : (
-            <KeyRound className="h-4 w-4" />
-          )}
-          {resetting ? 'Sending...' : 'Send Password Reset'}
-        </button>
-        <button
-          onClick={handleResendInvitation}
-          disabled={resending}
-          className={cn(
-            'inline-flex items-center gap-2 rounded-lg border border-input bg-background px-4 py-2 text-sm font-medium text-foreground transition-colors hover:bg-muted',
-            'disabled:cursor-not-allowed disabled:opacity-50',
-          )}
-        >
-          {resending ? (
-            <Loader2 className="h-4 w-4 animate-spin" />
-          ) : (
-            <Mail className="h-4 w-4" />
-          )}
-          {resending ? 'Sending...' : 'Resend Invitation'}
-        </button>
-      </div>
-
-      <div>
-        <h3 className="mb-4 text-sm font-semibold text-foreground">
-          Account Activity
-        </h3>
-        <div className="space-y-0 divide-y divide-border rounded-xl border">
-          {data.activityLog.map((entry, i) => (
-            <div key={i} className="flex items-start gap-3 px-4 py-3">
-              <Circle className="mt-0.5 h-2 w-2 shrink-0 fill-primary text-primary" />
-              <div className="flex-1">
-                <p className="text-sm font-medium text-foreground">
-                  {entry.action}
-                </p>
-                <p className="text-xs text-muted-foreground">
-                  {entry.details}
-                </p>
-              </div>
-              <span className="shrink-0 text-xs text-muted-foreground">
-                {entry.timestamp}
-              </span>
-            </div>
-          ))}
         </div>
       </div>
     </div>
@@ -490,27 +418,46 @@ function ShiftsTab({
   data: EmployeeData;
   onChange: (updates: Partial<EmployeeData>) => void;
 }) {
+  const hours = hoursFromShifts(data.shifts);
+
   const updateDay = (day: string, updates: Partial<DayHours>) => {
-    onChange({
-      hours: { ...data.hours, [day]: { ...data.hours[day], ...updates } },
-    });
+    const newHours = { ...hours, [day]: { ...hours[day], ...updates } };
+    const shifts = dayNames.map((d) => ({
+      day_of_week: d,
+      start_time: newHours[d].open + ':00',
+      end_time: newHours[d].close + ':00',
+      is_recurring: true,
+    }));
+    onChange({ shifts });
   };
 
   const applyToWeekdays = () => {
-    const template = data.hours['Monday'];
-    const hours = { ...data.hours };
+    const template = hours['Monday'];
+    const newHours = { ...hours };
     ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'].forEach((day) => {
-      hours[day] = { ...template };
+      newHours[day] = { ...template };
     });
-    onChange({ hours });
+    const shifts = dayNames.map((d) => ({
+      day_of_week: d,
+      start_time: newHours[d].open + ':00',
+      end_time: newHours[d].close + ':00',
+      is_recurring: true,
+    }));
+    onChange({ shifts });
   };
 
   const applyToWeekends = () => {
-    const template = data.hours['Saturday'];
-    const hours = { ...data.hours };
+    const template = hours['Saturday'];
+    const newHours = { ...hours };
     hours['Saturday'] = { ...template };
     hours['Sunday'] = { ...template };
-    onChange({ hours });
+    const shifts = dayNames.map((d) => ({
+      day_of_week: d,
+      start_time: newHours[d].open + ':00',
+      end_time: newHours[d].close + ':00',
+      is_recurring: true,
+    }));
+    onChange({ shifts });
   };
 
   return (
@@ -534,7 +481,7 @@ function ShiftsTab({
 
       <div className="space-y-2">
         {dayNames.map((day) => {
-          const dayData = data.hours[day];
+          const dayData = hours[day];
           return (
             <div
               key={day}
@@ -584,35 +531,20 @@ function ShiftsTab({
 }
 
 function TimeTab({ data }: { data: EmployeeData }) {
+  const formatDuration = (clockIn: string, clockOut: string | null) => {
+    if (!clockOut) return 'In progress';
+    const start = new Date(clockIn);
+    const end = new Date(clockOut);
+    const diffMs = end.getTime() - start.getTime();
+    const hours = Math.floor(diffMs / (1000 * 60 * 60));
+    const mins = Math.floor((diffMs % (1000 * 60 * 60)) / (1000 * 60));
+    return `${hours}h ${mins}m`;
+  };
+
+  const entries = data.time_entries ?? [];
+
   return (
     <div className="space-y-8">
-      <div className="grid gap-4 sm:grid-cols-3">
-        <div className="rounded-xl border bg-card p-4">
-          <p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
-            This Week
-          </p>
-          <p className="mt-1 text-2xl font-bold text-foreground">
-            {data.weeklyHours}h
-          </p>
-        </div>
-        <div className="rounded-xl border bg-card p-4">
-          <p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
-            This Month
-          </p>
-          <p className="mt-1 text-2xl font-bold text-foreground">
-            {data.monthlyHours}h
-          </p>
-        </div>
-        <div className="rounded-xl border bg-card p-4">
-          <p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
-            Total
-          </p>
-          <p className="mt-1 text-2xl font-bold text-foreground">
-            {data.totalHours}h
-          </p>
-        </div>
-      </div>
-
       <div className="overflow-x-auto rounded-xl border bg-card">
         <table className="min-w-full divide-y divide-border">
           <thead>
@@ -632,22 +564,29 @@ function TimeTab({ data }: { data: EmployeeData }) {
             </tr>
           </thead>
           <tbody className="divide-y divide-border">
-            {data.recentTime.map((entry, i) => (
-              <tr key={i} className="transition-colors hover:bg-muted/30">
+            {entries.map((entry) => (
+              <tr key={entry.id} className="transition-colors hover:bg-muted/30">
                 <td className="whitespace-nowrap px-4 py-3 text-sm text-foreground">
-                  {entry.date}
+                  {entry.clock_in ? new Date(entry.clock_in).toLocaleDateString() : '—'}
                 </td>
                 <td className="whitespace-nowrap px-4 py-3 text-sm text-muted-foreground">
-                  {entry.clockIn}
+                  {entry.clock_in ? new Date(entry.clock_in).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '—'}
                 </td>
                 <td className="whitespace-nowrap px-4 py-3 text-sm text-muted-foreground">
-                  {entry.clockOut}
+                  {entry.clock_out ? new Date(entry.clock_out).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '—'}
                 </td>
                 <td className="whitespace-nowrap px-4 py-3 text-sm font-medium text-foreground">
-                  {entry.duration}
+                  {formatDuration(entry.clock_in, entry.clock_out)}
                 </td>
               </tr>
             ))}
+            {entries.length === 0 && (
+              <tr>
+                <td colSpan={4} className="py-8 text-center text-muted-foreground">
+                  No time entries yet.
+                </td>
+              </tr>
+            )}
           </tbody>
         </table>
       </div>
@@ -662,13 +601,29 @@ function EditEmployeeForm({ id }: { id: string }) {
   const [saving, setSaving] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const { showToast } = useToast();
+  const [allStores, setAllStores] = useState<{ id: string; name: string }[]>([]);
 
   useEffect(() => {
-    const timer = setTimeout(() => {
-      setData(buildMockEmployee(id));
-      setLoading(false);
-    }, 800);
-    return () => clearTimeout(timer);
+    let cancelled = false;
+    async function load() {
+      const supabase = createClient();
+      const { data: storesData } = await supabase
+        .from('stores')
+        .select('id, name')
+        .is('deleted_at', null)
+        .order('name');
+      if (!cancelled && storesData) {
+        setAllStores(storesData);
+      }
+
+      const employee = await fetchEmployee(id);
+      if (!cancelled) {
+        setData(employee);
+        setLoading(false);
+      }
+    }
+    load();
+    return () => { cancelled = true; };
   }, [id]);
 
   const updateField = useCallback((updates: Partial<EmployeeData>) => {
@@ -680,13 +635,44 @@ function EditEmployeeForm({ id }: { id: string }) {
     });
   }, []);
 
-  const handleSave = useCallback(() => {
+  const handleSave = useCallback(async () => {
+    if (!data) return;
     setSaving(true);
-    setTimeout(() => {
-      setSaving(false);
+    try {
+      await updateEmployee(data.id, {
+        phone: data.phone || null,
+        role: data.role,
+        job_title: data.job_title || null,
+        hire_date: data.hire_date || null,
+        is_active: data.is_active,
+        hourly_rate: data.hourly_rate || null,
+        salary: data.salary || null,
+        notes: data.notes || null,
+        date_of_birth: data.date_of_birth || null,
+        address: data.address || null,
+        emergency_contact: data.emergency_contact || null,
+        emergency_phone: data.emergency_phone || null,
+      });
+
+      await updateEmployeeStores(data.id, data.primary_store_id, data.additional_store_ids);
+
+      await updateEmployeeShifts(
+        data.id,
+        data.shifts.map((s) => ({
+          day_of_week: s.day_of_week,
+          start_time: s.start_time,
+          end_time: s.end_time,
+          is_recurring: s.is_recurring,
+        })),
+      );
+
       showToast('success', 'Employee saved successfully!');
-    }, 1000);
-  }, [showToast]);
+    } catch (err) {
+      showToast('error', `Failed to save: ${err instanceof Error ? err.message : 'Unknown error'}`);
+    } finally {
+      setSaving(false);
+    }
+  }, [data, showToast]);
 
   if (loading) return <Skeleton />;
   if (!data) return null;
@@ -715,7 +701,7 @@ function EditEmployeeForm({ id }: { id: string }) {
             <ProfileTab data={data} onChange={updateField} />
           </TabPanel>
           <TabPanel value="employment">
-            <EmploymentTab data={data} onChange={updateField} />
+            <EmploymentTab data={data} onChange={updateField} allStores={allStores} />
           </TabPanel>
           <TabPanel value="security">
             <SecurityTab data={data} />

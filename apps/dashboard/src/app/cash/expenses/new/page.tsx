@@ -1,16 +1,13 @@
 'use client';
 
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { Save, Loader2 } from 'lucide-react';
 import { cn } from '@bakeryos/ui';
 import { Input, Select, Textarea } from '@/components/ui/input';
 import { useToast } from '@/components/ui/toast';
-
-const sessions = [
-  { value: 'CSH-26-00001', label: 'CSH-26-00001 - Main Counter' },
-  { value: 'CSH-26-00002', label: 'CSH-26-00002 - Register 2' },
-];
+import { createClient } from '@/lib/supabase/client';
+import { createCashExpense } from '@/lib/supabase/actions';
 
 const categories = ['Supplies', 'Maintenance', 'Utilities', 'Cleaning', 'Marketing', 'Ingredients', 'Other'];
 
@@ -22,6 +19,8 @@ interface FormData {
   receiptNumber: string;
   description: string;
 }
+
+interface DbSession { id: string; session_number: string; register_name: string; }
 
 function NewExpenseForm() {
   const router = useRouter();
@@ -36,6 +35,24 @@ function NewExpenseForm() {
   const [saving, setSaving] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const { showToast } = useToast();
+  const [sessions, setSessions] = useState<DbSession[]>([]);
+
+  useEffect(() => {
+    const supabase = createClient();
+    async function fetchSessions() {
+      const { data } = await supabase
+        .from('cash_sessions')
+        .select('id, session_number, cash_registers(name)')
+        .eq('status', 'open')
+        .order('opened_at', { ascending: false });
+      setSessions((data ?? []).map((s: any) => ({
+        id: s.id,
+        session_number: s.session_number,
+        register_name: s.cash_registers?.name ?? '—',
+      })));
+    }
+    fetchSessions();
+  }, []);
 
   const updateField = useCallback((updates: Partial<FormData>) => {
     setData((prev) => ({ ...prev, ...updates }));
@@ -55,15 +72,25 @@ function NewExpenseForm() {
     return Object.keys(errs).length === 0;
   }, [data]);
 
-  const handleSave = useCallback(() => {
+  const handleSave = useCallback(async () => {
     if (!validate()) return;
     setSaving(true);
-    setTimeout(() => {
-      setSaving(false);
-      showToast('success', 'Expense added successfully! Balance updated.');
+    try {
+      await createCashExpense({
+        session_id: data.session,
+        expense_category: data.expenseCategory,
+        vendor_name: data.vendorName || undefined,
+        receipt_number: data.receiptNumber || undefined,
+        description: data.description || undefined,
+        amount: parseFloat(data.amount),
+      });
+      showToast('success', 'Expense added successfully!');
       router.push('/cash/expenses');
-    }, 1000);
-  }, [validate, showToast, router]);
+    } catch (err: any) {
+      showToast('error', err.message || 'Failed to save expense');
+      setSaving(false);
+    }
+  }, [validate, data, showToast, router]);
 
   return (
     <div className="space-y-6">
@@ -82,7 +109,7 @@ function NewExpenseForm() {
             >
               <option value="">Select an open session</option>
               {sessions.map((s) => (
-                <option key={s.value} value={s.value}>{s.label}</option>
+                <option key={s.id} value={s.id}>{s.session_number} - {s.register_name}</option>
               ))}
             </Select>
             <Select

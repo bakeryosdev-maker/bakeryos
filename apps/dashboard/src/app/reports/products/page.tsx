@@ -18,6 +18,7 @@ import {
   exportToPDF,
 } from '@/lib/reports';
 import { useToast } from '@/components/ui/toast';
+import { createClient } from '@/lib/supabase/client';
 
 interface ProductPerformance {
   product: string;
@@ -38,50 +39,12 @@ interface CategorySummary {
   contributionPercent: number;
 }
 
-const stores = [
+const storeOptions = [
   { value: 'downtown', label: 'Downtown Bakery' },
   { value: 'eastside', label: 'East Side Bakery' },
   { value: 'central', label: 'Central Cafe' },
   { value: 'mall', label: 'Mall Outlet' },
   { value: 'airport', label: 'Airport Kiosk' },
-];
-
-const categories = ['All', 'Bread', 'Pastry', 'Cake', 'Cookie', 'Beverage'];
-
-const topProducts = [
-  { label: 'Sourdough Loaf', value: 148800 },
-  { label: 'Baguette', value: 112000 },
-  { label: 'Croissant', value: 96000 },
-  { label: 'Chocolate Cake', value: 84000 },
-  { label: 'Blueberry Muffin', value: 72000 },
-  { label: 'Whole Wheat Loaf', value: 68000 },
-  { label: 'Cinnamon Roll', value: 52000 },
-  { label: 'Banana Bread', value: 48000 },
-  { label: 'Cheese Danish', value: 44000 },
-  { label: 'Apple Pie', value: 40000 },
-];
-
-const products: ProductPerformance[] = [
-  { product: 'Sourdough Loaf', sku: 'BRD-001', category: 'Bread', unitsSold: 1240, revenue: 148800, cost: 49600, marginPercent: 66.7, profit: 99200 },
-  { product: 'Baguette', sku: 'BRD-002', category: 'Bread', unitsSold: 1120, revenue: 112000, cost: 39200, marginPercent: 65.0, profit: 72800 },
-  { product: 'Croissant', sku: 'PSTR-001', category: 'Pastry', unitsSold: 960, revenue: 96000, cost: 38400, marginPercent: 60.0, profit: 57600 },
-  { product: 'Chocolate Cake', sku: 'CKE-001', category: 'Cake', unitsSold: 420, revenue: 84000, cost: 33600, marginPercent: 60.0, profit: 50400 },
-  { product: 'Blueberry Muffin', sku: 'PSTR-002', category: 'Pastry', unitsSold: 1200, revenue: 72000, cost: 28800, marginPercent: 60.0, profit: 43200 },
-  { product: 'Whole Wheat Loaf', sku: 'BRD-003', category: 'Bread', unitsSold: 850, revenue: 68000, cost: 23800, marginPercent: 65.0, profit: 44200 },
-  { product: 'Cinnamon Roll', sku: 'PSTR-003', category: 'Pastry', unitsSold: 650, revenue: 52000, cost: 20800, marginPercent: 60.0, profit: 31200 },
-  { product: 'Banana Bread', sku: 'CKE-002', category: 'Cake', unitsSold: 600, revenue: 48000, cost: 18000, marginPercent: 62.5, profit: 30000 },
-  { product: 'Cheese Danish', sku: 'PSTR-004', category: 'Pastry', unitsSold: 440, revenue: 44000, cost: 17600, marginPercent: 60.0, profit: 26400 },
-  { product: 'Apple Pie', sku: 'CKE-003', category: 'Cake', unitsSold: 320, revenue: 40000, cost: 14400, marginPercent: 64.0, profit: 25600 },
-  { product: 'Chocolate Chip Cookie', sku: 'COK-001', category: 'Cookie', unitsSold: 1800, revenue: 36000, cost: 12600, marginPercent: 65.0, profit: 23400 },
-  { product: 'Oatmeal Cookie', sku: 'COK-002', category: 'Cookie', unitsSold: 1200, revenue: 21600, cost: 7560, marginPercent: 65.0, profit: 14040 },
-];
-
-const categorySummaries: CategorySummary[] = [
-  { category: 'Bread', products: 5, totalSales: 396800, avgMargin: 65.2, contributionPercent: 32.0 },
-  { category: 'Pastry', products: 6, totalSales: 312000, avgMargin: 60.0, contributionPercent: 25.1 },
-  { category: 'Cake', products: 4, totalSales: 220000, avgMargin: 62.0, contributionPercent: 17.7 },
-  { category: 'Cookie', products: 3, totalSales: 72000, avgMargin: 65.0, contributionPercent: 5.8 },
-  { category: 'Beverage', products: 8, totalSales: 240000, avgMargin: 70.0, contributionPercent: 19.4 },
 ];
 
 function StatCard({ icon: Icon, label, value, color }: { icon: typeof ShoppingBag; label: string; value: string; color?: string }) {
@@ -141,20 +104,86 @@ function ProductDashboard() {
   const [to, setTo] = useState('');
   const [store, setStore] = useState('');
   const [category, setCategory] = useState('All');
+  const [products, setProducts] = useState<ProductPerformance[]>([]);
+  const [categoryList, setCategoryList] = useState<string[]>(['All']);
+  const [categorySummaries, setCategorySummaries] = useState<CategorySummary[]>([]);
   const { showToast } = useToast();
 
   useEffect(() => {
-    const timer = setTimeout(() => setLoading(false), 800);
-    return () => clearTimeout(timer);
+    async function load() {
+      try {
+        const supabase = createClient();
+        const { data: productsData } = await supabase
+          .from('products')
+          .select('*, categories(name)');
+        const { data: cats } = await supabase
+          .from('categories')
+          .select('name');
+        if (cats) {
+          setCategoryList(['All', ...cats.map((c) => c.name)]);
+        }
+        if (productsData) {
+          const prods = productsData.map((p) => {
+            const catName = (p.categories as { name: string })?.name || 'Uncategorized';
+            const cost = p.cost || 0;
+            const price = p.price || 0;
+            const margin = price > 0 ? ((price - cost) / price) * 100 : 0;
+            return {
+              product: p.name,
+              sku: p.sku || p.product_code || '',
+              category: catName,
+              unitsSold: 0,
+              revenue: 0,
+              cost: cost,
+              marginPercent: Math.round(margin * 10) / 10,
+              profit: 0,
+            };
+          });
+          setProducts(prods);
+
+          const catMap = new Map<string, { products: number; totalSales: number; totalMargin: number }>();
+          prods.forEach((p) => {
+            const existing = catMap.get(p.category) || { products: 0, totalSales: 0, totalMargin: 0 };
+            existing.products++;
+            existing.totalSales += p.revenue;
+            existing.totalMargin += p.marginPercent;
+            catMap.set(p.category, existing);
+          });
+          const totalSales = Array.from(catMap.values()).reduce((s, c) => s + c.totalSales, 0);
+          setCategorySummaries(Array.from(catMap.entries()).map(([cat, data]) => ({
+            category: cat,
+            products: data.products,
+            totalSales: data.totalSales,
+            avgMargin: data.products > 0 ? Math.round(data.totalMargin / data.products * 10) / 10 : 0,
+            contributionPercent: totalSales > 0 ? Math.round(data.totalSales / totalSales * 1000) / 10 : 0,
+          })));
+        }
+      } catch {
+        // silent
+      } finally {
+        setLoading(false);
+      }
+    }
+    load();
   }, []);
 
-  const totalProducts = 48;
-  const unitsSold = 12450;
-  const avgMargin = 62;
+  const filteredProducts = category === 'All'
+    ? products
+    : products.filter((p) => p.category === category);
+
+  const topProducts = products
+    .filter((p) => p.revenue > 0)
+    .sort((a, b) => b.revenue - a.revenue)
+    .slice(0, 10)
+    .map((p) => ({ label: p.product, value: p.revenue }));
+
+  const totalProducts = products.length;
+  const totalUnitsSold = products.reduce((s, p) => s + p.unitsSold, 0);
+  const avgMargin = products.length > 0 ? Math.round(products.reduce((s, p) => s + p.marginPercent, 0) / products.length) : 0;
 
   const handleExportProductsCSV = () => {
     const headers = ['Product', 'SKU', 'Category', 'Units Sold', 'Revenue', 'Cost', 'Margin %', 'Profit'];
-    const rows = products.map((p) => [
+    const rows = filteredProducts.map((p) => [
       p.product, p.sku, p.category, String(p.unitsSold),
       formatCurrency(p.revenue), formatCurrency(p.cost),
       `${p.marginPercent}%`, formatCurrency(p.profit),
@@ -173,19 +202,15 @@ function ProductDashboard() {
     showToast('success', 'Category summary exported as CSV');
   };
 
-  const filteredProducts = category === 'All'
-    ? products
-    : products.filter((p) => p.category === category);
-
   if (loading) return <Skeleton />;
 
   return (
     <div className="space-y-6">
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <StatCard icon={Package} label="Total Products" value="48" />
-        <StatCard icon={ShoppingBag} label="Units Sold" value="12,450" color="text-blue-600 dark:text-blue-400" />
-        <StatCard icon={TrendingUp} label="Top Seller" value="Sourdough Loaf - 1,240" color="text-amber-600 dark:text-amber-400" />
-        <StatCard icon={Percent} label="Avg Margin" value="62%" color="text-green-600 dark:text-green-400" />
+        <StatCard icon={Package} label="Total Products" value={String(totalProducts)} />
+        <StatCard icon={ShoppingBag} label="Units Sold" value={totalUnitsSold.toLocaleString()} color="text-blue-600 dark:text-blue-400" />
+        <StatCard icon={TrendingUp} label="Top Seller" value={topProducts.length > 0 ? `${topProducts[0].label} - ${topProducts[0].value.toLocaleString()}` : 'N/A'} color="text-amber-600 dark:text-amber-400" />
+        <StatCard icon={Percent} label="Avg Margin" value={`${avgMargin}%`} color="text-green-600 dark:text-green-400" />
       </div>
 
       <FilterBar
@@ -195,7 +220,7 @@ function ProductDashboard() {
         onToChange={setTo}
         store={store}
         onStoreChange={setStore}
-        stores={stores}
+        stores={storeOptions}
         extraFilters={
           <div>
             <label className="mb-1 block text-xs font-medium text-muted-foreground">Category</label>
@@ -204,7 +229,7 @@ function ProductDashboard() {
               onChange={(e) => setCategory(e.target.value)}
               className="h-9 rounded-lg border border-input bg-background px-3 text-sm text-foreground"
             >
-              {categories.map((c) => (
+              {categoryList.map((c) => (
                 <option key={c} value={c}>{c}</option>
               ))}
             </select>
@@ -212,10 +237,12 @@ function ProductDashboard() {
         }
       />
 
-      <div className="rounded-xl border bg-card p-6 shadow-sm">
-        <h2 className="mb-4 text-lg font-semibold text-foreground">Top 10 Products by Revenue</h2>
-        <BarChart data={topProducts} height={220} color="bg-emerald-500" />
-      </div>
+      {topProducts.length > 0 && (
+        <div className="rounded-xl border bg-card p-6 shadow-sm">
+          <h2 className="mb-4 text-lg font-semibold text-foreground">Top Products by Revenue</h2>
+          <BarChart data={topProducts} height={220} color="bg-emerald-500" />
+        </div>
+      )}
 
       <div className="rounded-xl border bg-card shadow-sm">
         <div className="flex items-center justify-between border-b border-border px-6 py-4">

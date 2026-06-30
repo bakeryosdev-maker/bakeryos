@@ -1,0 +1,27 @@
+{
+  "name": "@bakeryos/supabase",
+  "version": "0.1.0",
+  "private": true,
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "scripts": {
+    "build": "tsc",
+    "lint": "tsc --noEmit",
+    "typecheck": "tsc --noEmit",
+    "clean": "rimraf dist .turbo"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.43.0",
+    "@supabase/ssr": "^0.3.0",
+    "@bakeryos/types": "*",
+    "@bakeryos/env": "*"
+  },
+  "peerDependencies": {
+    "next": "^14.2.0"
+  },
+  "devDependencies": {
+    "@types/node": "^20.12.0",
+    "typescript": "^5.4.0",
+    "rimraf": "^5.0.0"
+  }
+}

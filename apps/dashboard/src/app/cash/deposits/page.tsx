@@ -4,32 +4,18 @@ import { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { Plus, Search } from 'lucide-react';
 import { cn } from '@bakeryos/ui';
+import { createClient } from '@/lib/supabase/client';
+
 interface DepositData {
   id: string;
-  sessionNumber: string;
-  bankName: string;
-  accountNumber: string;
-  depositSlipNumber: string;
+  session_number: string;
+  bank_name: string;
+  account_number: string | null;
+  deposit_slip_number: string | null;
   amount: number;
-  depositedBy: string;
-  createdAt: string;
-  status: 'Cleared' | 'Pending' | 'Failed';
+  deposited_by: string | null;
+  created_at: string;
 }
-
-const deposits: DepositData[] = [
-  { id: '1', sessionNumber: 'CSH-26-00001', bankName: 'State Bank of India', accountNumber: 'XXXX-XXXX-1234', depositSlipNumber: 'SLP-001', amount: 25000, depositedBy: 'Rajesh Kumar', createdAt: '2026-06-15', status: 'Cleared' },
-  { id: '2', sessionNumber: 'CSH-26-00001', bankName: 'HDFC Bank', accountNumber: 'XXXX-XXXX-5678', depositSlipNumber: 'SLP-002', amount: 18000, depositedBy: 'Priya Sharma', createdAt: '2026-06-14', status: 'Cleared' },
-  { id: '3', sessionNumber: 'CSH-26-00002', bankName: 'ICICI Bank', accountNumber: 'XXXX-XXXX-9012', depositSlipNumber: 'SLP-003', amount: 32000, depositedBy: 'Amit Patel', createdAt: '2026-06-13', status: 'Pending' },
-  { id: '4', sessionNumber: 'CSH-26-00001', bankName: 'State Bank of India', accountNumber: 'XXXX-XXXX-1234', depositSlipNumber: 'SLP-004', amount: 15000, depositedBy: 'Sneha Reddy', createdAt: '2026-06-12', status: 'Cleared' },
-  { id: '5', sessionNumber: 'CSH-26-00002', bankName: 'Axis Bank', accountNumber: 'XXXX-XXXX-3456', depositSlipNumber: 'SLP-005', amount: 22000, depositedBy: 'Vikram Singh', createdAt: '2026-06-11', status: 'Pending' },
-  { id: '6', sessionNumber: 'CSH-26-00001', bankName: 'HDFC Bank', accountNumber: 'XXXX-XXXX-5678', depositSlipNumber: 'SLP-006', amount: 28000, depositedBy: 'Anita Gupta', createdAt: '2026-06-10', status: 'Failed' },
-];
-
-const statusColors: Record<string, string> = {
-  Cleared: 'bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400',
-  Pending: 'bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-400',
-  Failed: 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400',
-};
 
 function Skeleton() {
   return (
@@ -59,13 +45,42 @@ function Skeleton() {
 
 function DepositListPage() {
   const [loading, setLoading] = useState(true);
+  const [deposits, setDeposits] = useState<DepositData[]>([]);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    const timer = setTimeout(() => setLoading(false), 800);
-    return () => clearTimeout(timer);
+    const supabase = createClient();
+    async function fetchDeposits() {
+      const { data, error } = await supabase
+        .from('bank_deposits')
+        .select('id, bank_name, account_number, deposit_slip_number, deposited_by, created_at, amount:cash_transactions(amount), session_number:cash_transactions!inner(cash_sessions(session_number))')
+        .order('created_at', { ascending: false });
+      if (error) {
+        setError(error.message);
+        setLoading(false);
+        return;
+      }
+      const mapped: DepositData[] = (data ?? []).map((d: any) => ({
+        id: d.id,
+        session_number: d.cash_transactions?.cash_sessions?.session_number ?? '—',
+        bank_name: d.bank_name,
+        account_number: d.account_number,
+        deposit_slip_number: d.deposit_slip_number,
+        amount: d.cash_transactions?.amount ?? 0,
+        deposited_by: d.deposited_by,
+        created_at: d.created_at,
+      }));
+      setDeposits(mapped);
+      setLoading(false);
+    }
+    fetchDeposits();
   }, []);
 
   if (loading) return <Skeleton />;
+
+  if (error) {
+    return <div className="py-12 text-center text-destructive">{error}</div>;
+  }
 
   return (
     <div className="space-y-6">
@@ -91,34 +106,27 @@ function DepositListPage() {
               <th className="px-4 py-3 text-right text-xs font-medium uppercase tracking-wider text-muted-foreground">Amount (₹)</th>
               <th className="px-4 py-3 text-left text-xs font-medium uppercase tracking-wider text-muted-foreground">Deposited By</th>
               <th className="px-4 py-3 text-left text-xs font-medium uppercase tracking-wider text-muted-foreground">Date</th>
-              <th className="px-4 py-3 text-left text-xs font-medium uppercase tracking-wider text-muted-foreground">Status</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-border">
             {deposits.map((deposit) => (
               <tr key={deposit.id} className="transition-colors hover:bg-muted/30">
-                <td className="whitespace-nowrap px-4 py-3 text-sm font-medium text-foreground">{deposit.sessionNumber}</td>
-                <td className="whitespace-nowrap px-4 py-3 text-sm text-foreground">{deposit.bankName}</td>
-                <td className="whitespace-nowrap px-4 py-3 text-sm text-muted-foreground">{deposit.accountNumber}</td>
-                <td className="whitespace-nowrap px-4 py-3 text-sm text-muted-foreground">{deposit.depositSlipNumber}</td>
+                <td className="whitespace-nowrap px-4 py-3 text-sm font-medium text-foreground">{deposit.session_number}</td>
+                <td className="whitespace-nowrap px-4 py-3 text-sm text-foreground">{deposit.bank_name}</td>
+                <td className="whitespace-nowrap px-4 py-3 text-sm text-muted-foreground">{deposit.account_number ?? '—'}</td>
+                <td className="whitespace-nowrap px-4 py-3 text-sm text-muted-foreground">{deposit.deposit_slip_number ?? '—'}</td>
                 <td className="whitespace-nowrap px-4 py-3 text-right text-sm font-medium tabular-nums text-foreground">
-                  ₹{deposit.amount.toLocaleString('en-IN')}
+                  ₹{Math.abs(deposit.amount).toLocaleString('en-IN')}
                 </td>
-                <td className="whitespace-nowrap px-4 py-3 text-sm text-foreground">{deposit.depositedBy}</td>
-                <td className="whitespace-nowrap px-4 py-3 text-sm text-muted-foreground">{deposit.createdAt}</td>
-                <td className="whitespace-nowrap px-4 py-3">
-                  <span className={cn(
-                    'inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium',
-                    statusColors[deposit.status],
-                  )}>
-                    {deposit.status}
-                  </span>
+                <td className="whitespace-nowrap px-4 py-3 text-sm text-foreground">{deposit.deposited_by ?? '—'}</td>
+                <td className="whitespace-nowrap px-4 py-3 text-sm text-muted-foreground">
+                  {new Date(deposit.created_at).toLocaleString('en-IN', { dateStyle: 'medium' })}
                 </td>
               </tr>
             ))}
             {deposits.length === 0 && (
               <tr>
-                <td colSpan={8} className="py-12 text-center text-muted-foreground">
+                <td colSpan={7} className="py-12 text-center text-muted-foreground">
                   No deposits found.
                 </td>
               </tr>

@@ -14,6 +14,7 @@ import { cn } from '@bakeryos/ui';
 import { Tabs, TabList, Tab, TabPanel } from '@/components/ui/tabs';
 import { Input, Select, Textarea } from '@/components/ui/input';
 import { useToast } from '@/components/ui/toast';
+import { createSupplier } from '@/lib/supabase/actions';
 
 interface NewSupplierData {
   name: string;
@@ -22,12 +23,12 @@ interface NewSupplierData {
   panNumber: string;
   paymentTerms: string;
   website: string;
-  tags: string;
+  tags: string[];
   notes: string;
-  primaryContact: string;
-  email: string;
-  phone: string;
-  secondaryContact: string;
+  primaryContactName: string;
+  primaryEmail: string;
+  primaryPhone: string;
+  secondaryContactName: string;
   secondaryEmail: string;
   secondaryPhone: string;
   street: string;
@@ -89,20 +90,18 @@ function DetailsTab({
   errors: Record<string, string>;
 }) {
   const [tagInput, setTagInput] = useState('');
-  const tags = data.tags ? data.tags.split(',').map((t) => t.trim()).filter(Boolean) : [];
+  const tags = data.tags ?? [];
 
   const addTag = () => {
     const trimmed = tagInput.trim();
     if (trimmed && !tags.includes(trimmed)) {
-      const newTags = [...tags, trimmed].join(', ');
-      onChange({ tags: newTags });
+      onChange({ tags: [...tags, trimmed] });
       setTagInput('');
     }
   };
 
   const removeTag = (tagToRemove: string) => {
-    const newTags = tags.filter((t) => t !== tagToRemove).join(', ');
-    onChange({ tags: newTags });
+    onChange({ tags: tags.filter((t) => t !== tagToRemove) });
   };
 
   const handleTagKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
@@ -227,21 +226,21 @@ function ContactTab({
         <div className="grid gap-6 sm:grid-cols-2">
           <Input
             label="Primary Contact Name"
-            value={data.primaryContact}
-            onChange={(e) => onChange({ primaryContact: e.target.value })}
+            value={data.primaryContactName}
+            onChange={(e) => onChange({ primaryContactName: e.target.value })}
             placeholder="Rajesh Kumar"
           />
           <Input
             label="Email"
             type="email"
-            value={data.email}
-            onChange={(e) => onChange({ email: e.target.value })}
+            value={data.primaryEmail}
+            onChange={(e) => onChange({ primaryEmail: e.target.value })}
             placeholder="rajesh@example.com"
           />
           <Input
             label="Phone"
-            value={data.phone}
-            onChange={(e) => onChange({ phone: e.target.value })}
+            value={data.primaryPhone}
+            onChange={(e) => onChange({ primaryPhone: e.target.value })}
             placeholder="+91-98765-43201"
           />
         </div>
@@ -251,8 +250,8 @@ function ContactTab({
         <div className="grid gap-6 sm:grid-cols-2">
           <Input
             label="Secondary Contact Name"
-            value={data.secondaryContact}
-            onChange={(e) => onChange({ secondaryContact: e.target.value })}
+            value={data.secondaryContactName}
+            onChange={(e) => onChange({ secondaryContactName: e.target.value })}
             placeholder="Anita Sharma"
           />
           <Input
@@ -378,12 +377,12 @@ function NewSupplierForm() {
     panNumber: '',
     paymentTerms: '',
     website: '',
-    tags: '',
+    tags: [],
     notes: '',
-    primaryContact: '',
-    email: '',
-    phone: '',
-    secondaryContact: '',
+    primaryContactName: '',
+    primaryEmail: '',
+    primaryPhone: '',
+    secondaryContactName: '',
     secondaryEmail: '',
     secondaryPhone: '',
     street: '',
@@ -417,15 +416,59 @@ function NewSupplierForm() {
     return Object.keys(errs).length === 0;
   }, [data]);
 
-  const handleSave = useCallback(() => {
+  const handleSave = useCallback(async () => {
     if (!validate()) return;
     setSaving(true);
-    setTimeout(() => {
-      setSaving(false);
+    try {
+      const contacts: { name: string; email: string; phone: string; is_primary: boolean; contact_type: string }[] = [];
+      if (data.primaryContactName || data.primaryEmail || data.primaryPhone) {
+        contacts.push({
+          name: data.primaryContactName,
+          email: data.primaryEmail,
+          phone: data.primaryPhone,
+          is_primary: true,
+          contact_type: 'primary',
+        });
+      }
+      if (data.secondaryContactName || data.secondaryEmail || data.secondaryPhone) {
+        contacts.push({
+          name: data.secondaryContactName,
+          email: data.secondaryEmail,
+          phone: data.secondaryPhone,
+          is_primary: false,
+          contact_type: 'secondary',
+        });
+      }
+
+      await createSupplier({
+        name: data.name,
+        category: data.category,
+        gst_number: data.gstNumber || undefined,
+        pan_number: data.panNumber || undefined,
+        payment_terms: data.paymentTerms || undefined,
+        website: data.website || undefined,
+        tags: data.tags,
+        notes: data.notes || undefined,
+        street: data.street || undefined,
+        city: data.city || undefined,
+        state: data.state || undefined,
+        zip: data.zip || undefined,
+        country: data.country || undefined,
+        bank_name: data.bankName || undefined,
+        bank_account_holder: data.accountHolder || undefined,
+        bank_account_number: data.accountNumber || undefined,
+        bank_ifsc: data.ifscCode || undefined,
+        credit_limit: data.creditLimit ? parseFloat(data.creditLimit) : undefined,
+        contacts: contacts.length > 0 ? contacts : undefined,
+      });
       showToast('success', 'Supplier created successfully!');
       router.push('/suppliers');
-    }, 1000);
-  }, [validate, showToast, router]);
+    } catch (err) {
+      showToast('error', `Failed to create: ${err instanceof Error ? err.message : 'Unknown error'}`);
+    } finally {
+      setSaving(false);
+    }
+  }, [data, validate, showToast, router]);
 
   return (
     <div className="rounded-xl border bg-card shadow-sm">

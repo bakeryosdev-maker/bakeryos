@@ -3,30 +3,21 @@
 import { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { Plus, Search } from 'lucide-react';
+import { createClient } from '@/lib/supabase/client';
+
 interface ExpenseData {
   id: string;
-  sessionNumber: string;
-  registerName: string;
-  expenseCategory: string;
-  vendorName: string;
+  session_number: string;
+  register_name: string;
+  expense_category: string;
+  vendor_name: string | null;
   amount: number;
-  receiptNumber: string;
+  receipt_number: string | null;
   description: string;
-  createdAt: string;
+  created_at: string;
 }
 
-const expenses: ExpenseData[] = [
-  { id: '1', sessionNumber: 'CSH-26-00001', registerName: 'Main Counter', expenseCategory: 'Supplies', vendorName: 'BakePro Supplies', amount: 2500, receiptNumber: 'RCP-001', description: 'Parchment paper and piping bags', createdAt: '2026-06-15' },
-  { id: '2', sessionNumber: 'CSH-26-00001', registerName: 'Main Counter', expenseCategory: 'Maintenance', vendorName: 'CoolTech Services', amount: 4500, receiptNumber: 'RCP-002', description: 'Walk-in cooler repair', createdAt: '2026-06-14' },
-  { id: '3', sessionNumber: 'CSH-26-00002', registerName: 'Register 2', expenseCategory: 'Utilities', vendorName: 'Tata Power', amount: 3200, receiptNumber: 'RCP-003', description: 'Monthly electricity bill', createdAt: '2026-06-13' },
-  { id: '4', sessionNumber: 'CSH-26-00001', registerName: 'Main Counter', expenseCategory: 'Cleaning', vendorName: 'EcoClean Solutions', amount: 1800, receiptNumber: 'RCP-004', description: 'Cleaning supplies and sanitizers', createdAt: '2026-06-12' },
-  { id: '5', sessionNumber: 'CSH-26-00002', registerName: 'Register 2', expenseCategory: 'Marketing', vendorName: 'PrintPro Media', amount: 5000, receiptNumber: 'RCP-005', description: 'Flyers and menu cards printing', createdAt: '2026-06-11' },
-  { id: '6', sessionNumber: 'CSH-26-00001', registerName: 'Main Counter', expenseCategory: 'Supplies', vendorName: 'BoxIt Corrugated', amount: 2200, receiptNumber: 'RCP-006', description: 'Takeaway boxes and bags', createdAt: '2026-06-10' },
-  { id: '7', sessionNumber: 'CSH-26-00002', registerName: 'Register 2', expenseCategory: 'Other', vendorName: 'Local Municipality', amount: 1500, receiptNumber: 'RCP-007', description: 'Waste disposal fee', createdAt: '2026-06-09' },
-  { id: '8', sessionNumber: 'CSH-26-00001', registerName: 'Main Counter', expenseCategory: 'Supplies', vendorName: 'Golden Fields Flour', amount: 6800, receiptNumber: 'RCP-008', description: 'Flour and sugar bulk order', createdAt: '2026-06-08' },
-];
-
-const categories = ['All', 'Supplies', 'Maintenance', 'Utilities', 'Cleaning', 'Marketing', 'Other'];
+const categories = ['All', 'Supplies', 'Maintenance', 'Utilities', 'Cleaning', 'Marketing', 'Ingredients', 'Other'];
 
 function Skeleton() {
   return (
@@ -55,12 +46,38 @@ function Skeleton() {
 
 function ExpenseListPage() {
   const [loading, setLoading] = useState(true);
+  const [expenses, setExpenses] = useState<ExpenseData[]>([]);
+  const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('All');
 
   useEffect(() => {
-    const timer = setTimeout(() => setLoading(false), 800);
-    return () => clearTimeout(timer);
+    const supabase = createClient();
+    async function fetchExpenses() {
+      const { data, error } = await supabase
+        .from('cash_expenses')
+        .select('id, expense_category, vendor_name, receipt_number, created_at, amount:cash_transactions(amount, description), session_number:cash_transactions!inner(cash_sessions(session_number, cash_registers(name)))')
+        .order('created_at', { ascending: false });
+      if (error) {
+        setError(error.message);
+        setLoading(false);
+        return;
+      }
+      const mapped: ExpenseData[] = (data ?? []).map((e: any) => ({
+        id: e.id,
+        session_number: e.cash_transactions?.cash_sessions?.session_number ?? '—',
+        register_name: e.cash_transactions?.cash_sessions?.cash_registers?.name ?? '—',
+        expense_category: e.expense_category,
+        vendor_name: e.vendor_name,
+        amount: Math.abs(e.cash_transactions?.amount ?? 0),
+        receipt_number: e.receipt_number,
+        description: e.cash_transactions?.description ?? '',
+        created_at: e.created_at,
+      }));
+      setExpenses(mapped);
+      setLoading(false);
+    }
+    fetchExpenses();
   }, []);
 
   const filtered = expenses.filter((e) => {
@@ -68,12 +85,16 @@ function ExpenseListPage() {
     const matchSearch =
       !search ||
       e.description.toLowerCase().includes(q) ||
-      e.vendorName.toLowerCase().includes(q);
-    const matchCategory = categoryFilter === 'All' || e.expenseCategory === categoryFilter;
+      (e.vendor_name ?? '').toLowerCase().includes(q);
+    const matchCategory = categoryFilter === 'All' || e.expense_category === categoryFilter;
     return matchSearch && matchCategory;
   });
 
   if (loading) return <Skeleton />;
+
+  if (error) {
+    return <div className="py-12 text-center text-destructive">{error}</div>;
+  }
 
   return (
     <div className="space-y-6">
@@ -126,20 +147,22 @@ function ExpenseListPage() {
             {filtered.map((expense) => (
               <tr key={expense.id} className="transition-colors hover:bg-muted/30">
                 <td className="whitespace-nowrap px-4 py-3">
-                  <p className="text-sm font-medium text-foreground">{expense.sessionNumber}</p>
-                  <p className="text-xs text-muted-foreground">{expense.registerName}</p>
+                  <p className="text-sm font-medium text-foreground">{expense.session_number}</p>
+                  <p className="text-xs text-muted-foreground">{expense.register_name}</p>
                 </td>
                 <td className="whitespace-nowrap px-4 py-3">
                   <span className="inline-flex items-center rounded-md bg-primary/10 px-2 py-0.5 text-xs font-medium text-primary">
-                    {expense.expenseCategory}
+                    {expense.expense_category}
                   </span>
                 </td>
-                <td className="whitespace-nowrap px-4 py-3 text-sm text-foreground">{expense.vendorName}</td>
+                <td className="whitespace-nowrap px-4 py-3 text-sm text-foreground">{expense.vendor_name ?? '—'}</td>
                 <td className="whitespace-nowrap px-4 py-3 text-right text-sm font-medium tabular-nums text-foreground">
                   ₹{expense.amount.toLocaleString('en-IN')}
                 </td>
-                <td className="whitespace-nowrap px-4 py-3 text-sm text-muted-foreground">{expense.receiptNumber}</td>
-                <td className="whitespace-nowrap px-4 py-3 text-sm text-muted-foreground">{expense.createdAt}</td>
+                <td className="whitespace-nowrap px-4 py-3 text-sm text-muted-foreground">{expense.receipt_number ?? '—'}</td>
+                <td className="whitespace-nowrap px-4 py-3 text-sm text-muted-foreground">
+                  {new Date(expense.created_at).toLocaleString('en-IN', { dateStyle: 'medium' })}
+                </td>
               </tr>
             ))}
             {filtered.length === 0 && (

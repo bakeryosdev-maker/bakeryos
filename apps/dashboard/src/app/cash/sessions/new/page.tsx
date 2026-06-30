@@ -1,14 +1,13 @@
 'use client';
 
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { Save, Loader2 } from 'lucide-react';
 import { cn } from '@bakeryos/ui';
 import { Input, Select, Textarea } from '@/components/ui/input';
 import { useToast } from '@/components/ui/toast';
-
-const registerOptions = ['Main Counter', 'Register 2', 'Drive-Thru', 'Kiosk'];
-const storeOptions = ['Downtown Bakery', 'Mall Kiosk', 'Warehouse'];
+import { createClient } from '@/lib/supabase/client';
+import { openCashSession } from '@/lib/supabase/actions';
 
 interface FormData {
   register: string;
@@ -16,6 +15,9 @@ interface FormData {
   openingBalance: string;
   notes: string;
 }
+
+interface DbRegister { id: string; name: string; }
+interface DbStore { id: string; name: string; }
 
 function NewSessionForm() {
   const router = useRouter();
@@ -28,8 +30,21 @@ function NewSessionForm() {
   const [saving, setSaving] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const { showToast } = useToast();
+  const [registers, setRegisters] = useState<DbRegister[]>([]);
+  const [stores, setStores] = useState<DbStore[]>([]);
 
-  const sessionNumber = 'CSH-26-00009';
+  useEffect(() => {
+    const supabase = createClient();
+    async function fetchData() {
+      const [regRes, storeRes] = await Promise.all([
+        supabase.from('cash_registers').select('id, name').eq('is_active', true).order('name'),
+        supabase.from('stores').select('id, name').order('name'),
+      ]);
+      setRegisters(regRes.data ?? []);
+      setStores(storeRes.data ?? []);
+    }
+    fetchData();
+  }, []);
 
   const updateField = useCallback((updates: Partial<FormData>) => {
     setData((prev) => ({ ...prev, ...updates }));
@@ -48,24 +63,29 @@ function NewSessionForm() {
     return Object.keys(errs).length === 0;
   }, [data]);
 
-  const handleSave = useCallback(() => {
+  const handleSave = useCallback(async () => {
     if (!validate()) return;
     setSaving(true);
-    setTimeout(() => {
-      setSaving(false);
+    try {
+      await openCashSession({
+        register_id: data.register,
+        store_id: data.store,
+        opening_balance: data.openingBalance ? parseFloat(data.openingBalance) : 0,
+        notes: data.notes || undefined,
+      });
       showToast('success', 'Session opened!');
-      setTimeout(() => router.push('/cash/sessions'), 1000);
-    }, 1000);
-  }, [validate, showToast, router]);
+      router.push('/cash/sessions');
+    } catch (err: any) {
+      showToast('error', err.message || 'Failed to open session');
+      setSaving(false);
+    }
+  }, [validate, data, showToast, router]);
 
   return (
     <div className="space-y-6">
       <div className="flex items-center justify-between">
         <div>
           <h2 className="text-2xl font-bold text-foreground">Open New Session</h2>
-          <p className="mt-1 text-sm text-muted-foreground">
-            Session Number: <span className="font-mono font-medium text-foreground">{sessionNumber}</span>
-          </p>
         </div>
       </div>
 
@@ -79,8 +99,8 @@ function NewSessionForm() {
               error={errors.register}
             >
               <option value="">Select register</option>
-              {registerOptions.map((r) => (
-                <option key={r} value={r}>{r}</option>
+              {registers.map((r) => (
+                <option key={r.id} value={r.id}>{r.name}</option>
               ))}
             </Select>
             <Select
@@ -90,8 +110,8 @@ function NewSessionForm() {
               error={errors.store}
             >
               <option value="">Select store</option>
-              {storeOptions.map((s) => (
-                <option key={s} value={s}>{s}</option>
+              {stores.map((s) => (
+                <option key={s.id} value={s.id}>{s.name}</option>
               ))}
             </Select>
             <Input

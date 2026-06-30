@@ -3,29 +3,17 @@
 import { useState, useEffect, useMemo } from 'react';
 import { BookOpen, Filter, Download } from 'lucide-react';
 import { cn } from '@bakeryos/ui';
+import { createClient } from '@/lib/supabase/client';
+
 interface LedgerEntry {
   id: string;
-  dateTime: string;
-  sessionNumber: string;
-  type: 'opening' | 'expense' | 'withdrawal' | 'bank_deposit' | 'closing' | 'adjustment';
+  created_at: string;
+  session_number: string;
+  transaction_type: 'opening' | 'expense' | 'withdrawal' | 'bank_deposit' | 'closing' | 'adjustment';
   description: string;
   amount: number;
+  balance_after: number | null;
 }
-
-const allEntries: LedgerEntry[] = [
-  { id: '1', dateTime: '2026-06-21 08:00 AM', sessionNumber: 'CSH-26-00001', type: 'opening', description: 'Session Opening Balance - Main Counter', amount: 10000 },
-  { id: '2', dateTime: '2026-06-21 08:15 AM', sessionNumber: 'CSH-26-00002', type: 'opening', description: 'Session Opening Balance - Register 2', amount: 8000 },
-  { id: '3', dateTime: '2026-06-21 09:30 AM', sessionNumber: 'CSH-26-00001', type: 'expense', description: 'Flour purchase - Vijay Wholesale', amount: -1800 },
-  { id: '4', dateTime: '2026-06-21 10:00 AM', sessionNumber: 'CSH-26-00002', type: 'adjustment', description: 'Rounding adjustment', amount: 50 },
-  { id: '5', dateTime: '2026-06-21 10:45 AM', sessionNumber: 'CSH-26-00001', type: 'withdrawal', description: 'Owner Pickup - Swaminathan', amount: -5000 },
-  { id: '6', dateTime: '2026-06-21 11:30 AM', sessionNumber: 'CSH-26-00002', type: 'expense', description: 'Packing material - EcoPack Solutions', amount: -1200 },
-  { id: '7', dateTime: '2026-06-21 01:00 PM', sessionNumber: 'CSH-26-00001', type: 'bank_deposit', description: 'HDFC Bank Deposit - A/C 8912', amount: -10000 },
-  { id: '8', dateTime: '2026-06-20 06:30 PM', sessionNumber: 'CSH-26-00001', type: 'closing', description: 'Session Closing - Main Counter', amount: 3200 },
-  { id: '9', dateTime: '2026-06-20 06:45 PM', sessionNumber: 'CSH-26-00002', type: 'closing', description: 'Session Closing - Register 2', amount: 2500 },
-  { id: '10', dateTime: '2026-06-20 04:00 PM', sessionNumber: 'CSH-26-00001', type: 'withdrawal', description: 'Manager Withdrawal - Priya', amount: -2000 },
-  { id: '11', dateTime: '2026-06-20 02:15 PM', sessionNumber: 'CSH-26-00002', type: 'expense', description: 'Milk supply - Daily Dairy', amount: -850 },
-  { id: '12', dateTime: '2026-06-20 08:00 AM', sessionNumber: 'CSH-26-00001', type: 'opening', description: 'Session Opening Balance - Main Counter', amount: 10000 },
-];
 
 const typeLabels: Record<string, string> = {
   opening: 'Opening',
@@ -76,23 +64,47 @@ function Skeleton() {
 
 function CashLedger() {
   const [loading, setLoading] = useState(true);
+  const [entries, setEntries] = useState<LedgerEntry[]>([]);
+  const [error, setError] = useState<string | null>(null);
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
   const [typeFilter, setTypeFilter] = useState('All');
 
   useEffect(() => {
-    const timer = setTimeout(() => setLoading(false), 600);
-    return () => clearTimeout(timer);
+    const supabase = createClient();
+    async function fetchEntries() {
+      const { data, error } = await supabase
+        .from('cash_transactions')
+        .select('id, created_at, transaction_type, description, amount, balance_after, session_number:cash_sessions(session_number)')
+        .order('created_at', { ascending: false });
+      if (error) {
+        setError(error.message);
+        setLoading(false);
+        return;
+      }
+      const mapped: LedgerEntry[] = (data ?? []).map((e: any) => ({
+        id: e.id,
+        created_at: e.created_at,
+        session_number: e.cash_sessions?.session_number ?? '—',
+        transaction_type: e.transaction_type,
+        description: e.description,
+        amount: e.amount,
+        balance_after: e.balance_after,
+      }));
+      setEntries(mapped);
+      setLoading(false);
+    }
+    fetchEntries();
   }, []);
 
-  const entries = useMemo(() => {
-    let filtered = [...allEntries];
+  const filtered = useMemo(() => {
+    let filtered = [...entries];
 
     if (fromDate) {
-      filtered = filtered.filter((e) => e.dateTime >= fromDate);
+      filtered = filtered.filter((e) => e.created_at >= fromDate);
     }
     if (toDate) {
-      filtered = filtered.filter((e) => e.dateTime <= toDate + ' 11:59 PM');
+      filtered = filtered.filter((e) => e.created_at <= toDate + 'T23:59:59');
     }
     if (typeFilter !== 'All') {
       const typeMap: Record<string, string> = {
@@ -102,33 +114,29 @@ function CashLedger() {
         'Bank Deposit': 'bank_deposit',
         'Adjustment': 'adjustment',
       };
-      filtered = filtered.filter((e) => e.type === typeMap[typeFilter]);
+      filtered = filtered.filter((e) => e.transaction_type === typeMap[typeFilter]);
     }
 
-    return filtered.sort((a, b) => b.dateTime.localeCompare(a.dateTime));
-  }, [fromDate, toDate, typeFilter]);
-
-  const entriesWithBalance = useMemo(() => {
-    let running = 0;
-    return entries.map((entry) => {
-      running += entry.amount;
-      return { ...entry, balance: running };
-    });
-  }, [entries]);
+    return filtered.sort((a, b) => b.created_at.localeCompare(a.created_at));
+  }, [entries, fromDate, toDate, typeFilter]);
 
   const { totalIn, totalOut } = useMemo(() => {
     let inSum = 0, outSum = 0;
-    entries.forEach((e) => {
+    filtered.forEach((e) => {
       if (e.amount > 0) inSum += e.amount;
       else outSum += Math.abs(e.amount);
     });
     return { totalIn: inSum, totalOut: outSum };
-  }, [entries]);
+  }, [filtered]);
 
   const formatCurrency = (value: number) =>
     Math.abs(value).toLocaleString('en-IN', { style: 'currency', currency: 'INR' });
 
   if (loading) return <Skeleton />;
+
+  if (error) {
+    return <div className="py-12 text-center text-destructive">{error}</div>;
+  }
 
   return (
     <div className="space-y-6">
@@ -200,13 +208,15 @@ function CashLedger() {
               </tr>
             </thead>
             <tbody className="divide-y divide-border">
-              {entriesWithBalance.map((entry) => (
+              {filtered.map((entry) => (
                 <tr key={entry.id} className="transition-colors hover:bg-muted/30">
-                  <td className="whitespace-nowrap px-4 py-3 text-foreground">{entry.dateTime}</td>
-                  <td className="whitespace-nowrap px-4 py-3 font-mono text-xs text-foreground">{entry.sessionNumber}</td>
+                  <td className="whitespace-nowrap px-4 py-3 text-foreground">
+                    {new Date(entry.created_at).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })}
+                  </td>
+                  <td className="whitespace-nowrap px-4 py-3 font-mono text-xs text-foreground">{entry.session_number}</td>
                   <td className="whitespace-nowrap px-4 py-3">
-                    <span className={cn('inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium', typeBadges[entry.type])}>
-                      {typeLabels[entry.type]}
+                    <span className={cn('inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium', typeBadges[entry.transaction_type] ?? '')}>
+                      {typeLabels[entry.transaction_type] ?? entry.transaction_type}
                     </span>
                   </td>
                   <td className="whitespace-nowrap px-4 py-3 text-foreground">{entry.description}</td>
@@ -217,7 +227,7 @@ function CashLedger() {
                     {entry.amount < 0 ? formatCurrency(entry.amount) : '—'}
                   </td>
                   <td className="whitespace-nowrap px-4 py-3 text-right font-medium text-foreground">
-                    {formatCurrency(entry.balance)}
+                    {entry.balance_after !== null ? formatCurrency(entry.balance_after) : '—'}
                   </td>
                 </tr>
               ))}
@@ -233,7 +243,7 @@ function CashLedger() {
           </table>
         </div>
 
-        {entriesWithBalance.length === 0 && (
+        {filtered.length === 0 && (
           <div className="flex flex-col items-center justify-center py-12 text-center">
             <BookOpen className="mb-3 h-12 w-12 text-muted-foreground/40" />
             <p className="text-sm font-medium text-foreground">No transactions found</p>

@@ -8,8 +8,10 @@ import {
 import { useToast } from '@/components/ui/toast';
 import { Input, Select } from '@/components/ui/input';
 import { Toggle } from '@/components/ui/toggle';
+import { createClient } from '@/lib/supabase/client';
+import { saveBackupConfig } from '@/lib/supabase/actions';
 
-// --- Mock Data ---
+const ORG_ID = 'e78d52bb-7fe8-4a1d-be34-d4a11cc3428f';
 
 interface HistoryEntry {
   id: string;
@@ -42,19 +44,6 @@ const defaultSchedule: ScheduleConfig = {
   active: true,
 };
 
-const historyData: HistoryEntry[] = [
-  { id: '1', date: '2026-06-20 03:15 AM', type: 'Full', size: '256 MB', status: 'completed', duration: '4m 32s' },
-  { id: '2', date: '2026-06-19 03:12 AM', type: 'Full', size: '248 MB', status: 'completed', duration: '4m 15s' },
-  { id: '3', date: '2026-06-18 03:10 AM', type: 'Partial', size: '124 MB', status: 'failed', duration: '2m 01s' },
-  { id: '4', date: '2026-06-17 03:14 AM', type: 'Full', size: '260 MB', status: 'completed', duration: '4m 45s' },
-  { id: '5', date: '2026-06-16 03:08 AM', type: 'Config Only', size: '12 MB', status: 'completed', duration: '0m 42s' },
-  { id: '6', date: '2026-06-15 03:11 AM', type: 'Full', size: '252 MB', status: 'in_progress', duration: '3m 58s' },
-  { id: '7', date: '2026-06-14 03:09 AM', type: 'Partial', size: '130 MB', status: 'pending', duration: '--' },
-  { id: '8', date: '2026-06-13 03:17 AM', type: 'Full', size: '244 MB', status: 'completed', duration: '4m 10s' },
-];
-
-// --- Skeleton ---
-
 function SkeletonBackup() {
   return (
     <>
@@ -77,8 +66,6 @@ function SkeletonBackup() {
   );
 }
 
-// --- Status Badge ---
-
 function StatusBadge({ status }: { status: HistoryEntry['status'] }) {
   const styles: Record<string, string> = {
     completed: 'bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400',
@@ -99,8 +86,6 @@ function StatusBadge({ status }: { status: HistoryEntry['status'] }) {
   );
 }
 
-// --- Status Card ---
-
 function StatusCard({ icon: Icon, label, value }: { icon: React.ElementType; label: string; value: string }) {
   return (
     <div className="rounded-xl border bg-card p-5 text-card-foreground shadow-sm">
@@ -117,21 +102,61 @@ function StatusCard({ icon: Icon, label, value }: { icon: React.ElementType; lab
   );
 }
 
-// --- Main Content ---
-
 function BackupContent() {
   const [loaded, setLoaded] = useState(false);
   const { showToast } = useToast();
-
   const [schedule, setSchedule] = useState<ScheduleConfig>(defaultSchedule);
+  const [historyData, setHistoryData] = useState<HistoryEntry[]>([]);
   const [isRunning, setIsRunning] = useState(false);
   const [progress, setProgress] = useState(0);
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   useEffect(() => {
-    const t = setTimeout(() => setLoaded(true), 800);
-    return () => clearTimeout(t);
-  }, []);
+    async function load() {
+      try {
+        const supabase = createClient();
+        const { data: config } = await supabase
+          .from('backup_configs')
+          .select('*')
+          .eq('organization_id', ORG_ID)
+          .maybeSingle();
+        if (config) {
+          setSchedule({
+            frequency: config.frequency || 'daily',
+            time: config.time_of_day || '02:00',
+            dayOfWeek: 'monday',
+            dayOfMonth: '1',
+            retention: config.retention_days || 30,
+            backupType: config.backup_type || 'full',
+            includeMedia: config.include_media ?? true,
+            active: config.is_active ?? true,
+          });
+        }
+        const { data: history } = await supabase
+          .from('backup_history')
+          .select('*')
+          .eq('organization_id', ORG_ID)
+          .order('started_at', { ascending: false });
+        if (history) {
+          setHistoryData(history.map((h) => ({
+            id: h.id,
+            date: h.started_at ? new Date(h.started_at).toLocaleString() : '',
+            type: h.backup_type || 'Full',
+            size: h.file_size ? `${Math.round(h.file_size / 1024 / 1024)} MB` : '--',
+            status: (h.status as HistoryEntry['status']) || 'completed',
+            duration: h.completed_at && h.started_at
+              ? `${Math.round((new Date(h.completed_at).getTime() - new Date(h.started_at).getTime()) / 1000)}s`
+              : '--',
+          })));
+        }
+      } catch {
+        showToast('error', 'Failed to load backup settings');
+      } finally {
+        setLoaded(true);
+      }
+    }
+    load();
+  }, [showToast]);
 
   const runBackup = useCallback(() => {
     if (intervalRef.current) return;
@@ -163,8 +188,21 @@ function BackupContent() {
     };
   }, []);
 
-  const handleSaveSchedule = () => {
-    showToast('success', 'Backup schedule saved successfully!');
+  const handleSaveSchedule = async () => {
+    try {
+      await saveBackupConfig({
+        organization_id: ORG_ID,
+        frequency: schedule.frequency,
+        retention_days: schedule.retention,
+        backup_type: schedule.backupType,
+        include_media: schedule.includeMedia,
+        time_of_day: schedule.time,
+        is_active: schedule.active,
+      });
+      showToast('success', 'Backup schedule saved successfully!');
+    } catch {
+      showToast('error', 'Failed to save backup schedule');
+    }
   };
 
   const handleDownload = (entry: HistoryEntry) => {
@@ -183,9 +221,11 @@ function BackupContent() {
     );
   }
 
+  const lastBackup = historyData.find((h) => h.status === 'completed');
+  const totalBackups = historyData.length;
+
   return (
     <div className="space-y-6">
-      {/* Breadcrumb */}
       <nav className="flex items-center gap-1.5 text-sm text-muted-foreground">
         <Link href="/settings" className="transition-colors hover:text-foreground">Dashboard</Link>
         <ChevronRight className="h-4 w-4" />
@@ -194,7 +234,6 @@ function BackupContent() {
         <span className="font-medium text-foreground">Backup</span>
       </nav>
 
-      {/* Page Title */}
       <div className="flex items-center gap-3">
         <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-cyan-100 text-cyan-600 dark:bg-cyan-900/30 dark:text-cyan-400">
           <HardDrive className="h-5 w-5" />
@@ -205,15 +244,13 @@ function BackupContent() {
         </div>
       </div>
 
-      {/* Backup Status Cards */}
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <StatusCard icon={HardDrive} label="Last Backup" value="Jun 20, 03:15 AM" />
-        <StatusCard icon={Clock} label="Next Scheduled" value="Jun 21, 02:00 AM" />
-        <StatusCard icon={Calendar} label="Total Backups" value="47" />
-        <StatusCard icon={HardDrive} label="Storage Used" value="2.4 GB" />
+        <StatusCard icon={HardDrive} label="Last Backup" value={lastBackup ? lastBackup.date : 'Never'} />
+        <StatusCard icon={Clock} label="Next Scheduled" value={schedule.active ? `${schedule.time} daily` : 'Disabled'} />
+        <StatusCard icon={Calendar} label="Total Backups" value={String(totalBackups)} />
+        <StatusCard icon={HardDrive} label="Retention" value={`${schedule.retention} days`} />
       </div>
 
-      {/* Manual Backup */}
       <div className="rounded-xl border bg-card p-6 text-card-foreground shadow-sm">
         <h2 className="text-lg font-semibold text-foreground">Manual Backup</h2>
         <p className="mt-1 text-sm text-muted-foreground">Run an immediate backup of your data.</p>
@@ -250,7 +287,6 @@ function BackupContent() {
         )}
       </div>
 
-      {/* Schedule Configuration */}
       <div className="rounded-xl border bg-card p-6 text-card-foreground shadow-sm">
         <h2 className="text-lg font-semibold text-foreground">Backup Schedule</h2>
         <p className="mt-1 text-sm text-muted-foreground">Configure automatic backup frequency and preferences.</p>
@@ -335,7 +371,6 @@ function BackupContent() {
         </div>
       </div>
 
-      {/* Backup History */}
       <div className="rounded-xl border bg-card text-card-foreground shadow-sm">
         <div className="p-6 pb-0">
           <h2 className="text-lg font-semibold text-foreground">Backup History</h2>

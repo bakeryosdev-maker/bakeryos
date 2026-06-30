@@ -1,58 +1,28 @@
 'use client';
 
-import { useState, useEffect } from 'react';
-import { useRouter } from 'next/navigation';
-import { Loader2, ChevronLeft, Truck, CheckCircle, XCircle, Clock } from 'lucide-react';
+import { useState, useEffect, useCallback } from 'react';
+import { Loader2, ChevronLeft, Truck, CheckCircle } from 'lucide-react';
 import Link from 'next/link';
 import { cn } from '@bakeryos/ui';
 import { useToast } from '@/components/ui/toast';
+import { createClient } from '@/lib/supabase/client';
+import { updateDispatchStatus } from '@/lib/supabase/production-actions';
 
-interface DispatchItem {
-  product: string;
-  batch: string;
+interface DispatchItemRow {
+  product_name: string;
+  batch_number: string;
   quantity: number;
 }
 
 interface DispatchData {
   id: string;
-  dispatchNumber: string;
-  storeName: string;
-  destinationStoreName: string;
+  dispatch_number: string;
+  store_name: string;
+  destination_store_name: string;
   status: 'pending' | 'dispatched' | 'in_transit' | 'delivered' | 'cancelled';
-  dispatchedAt: string;
-  items: DispatchItem[];
+  dispatched_at: string;
+  items: DispatchItemRow[];
 }
-
-const mockDispatches: Record<string, DispatchData> = {
-  '1': {
-    id: '1', dispatchNumber: 'DSP-001', storeName: 'Downtown Bakery', destinationStoreName: 'Westside Warehouse',
-    status: 'pending', dispatchedAt: '2026-06-21',
-    items: [
-      { product: 'Sourdough Loaf', batch: 'B-2026-001', quantity: 10 },
-      { product: 'Baguette', batch: 'B-2026-001', quantity: 20 },
-      { product: 'Croissant', batch: 'B-2026-002', quantity: 15 },
-    ],
-  },
-  '2': {
-    id: '2', dispatchNumber: 'DSP-002', storeName: 'Westside Warehouse', destinationStoreName: 'Central Cafe',
-    status: 'dispatched', dispatchedAt: '2026-06-20',
-    items: [
-      { product: 'Croissant', batch: 'B-2026-002', quantity: 30 },
-      { product: 'Cake', batch: 'B-2026-003', quantity: 5 },
-      { product: 'Sourdough Loaf', batch: 'B-2026-001', quantity: 8 },
-      { product: 'Baguette', batch: 'B-2026-004', quantity: 12 },
-      { product: 'Croissant', batch: 'B-2026-005', quantity: 10 },
-    ],
-  },
-  '3': {
-    id: '3', dispatchNumber: 'DSP-003', storeName: 'Downtown Bakery', destinationStoreName: 'Mall Outlet',
-    status: 'in_transit', dispatchedAt: '2026-06-19',
-    items: [
-      { product: 'Cake', batch: 'B-2026-003', quantity: 3 },
-      { product: 'Sourdough Loaf', batch: 'B-2026-004', quantity: 6 },
-    ],
-  },
-};
 
 const statusBadge: Record<string, string> = {
   pending: 'bg-yellow-100 text-yellow-800 dark:bg-yellow-900/30 dark:text-yellow-400',
@@ -75,26 +45,70 @@ function Skeleton() {
 }
 
 function DispatchDetail({ id }: { id: string }) {
-  const router = useRouter();
   const [data, setData] = useState<DispatchData | null>(null);
   const [loading, setLoading] = useState(true);
   const [marking, setMarking] = useState(false);
   const { showToast } = useToast();
 
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      setData(mockDispatches[id] || null);
+  const fetchData = useCallback(async () => {
+    const supabase = createClient();
+    const { data: dispatch, error } = await supabase
+      .from('dispatches')
+      .select('id, dispatch_number, status, dispatched_at, store:stores!dispatches_store_id_fkey(name), dest:stores!dispatches_destination_store_id_fkey(name)')
+      .eq('id', id)
+      .is('deleted_at', null)
+      .maybeSingle();
+
+    if (error || !dispatch) {
       setLoading(false);
-    }, 800);
-    return () => clearTimeout(timer);
+      return;
+    }
+
+    const { data: items } = await supabase
+      .from('dispatch_items')
+      .select('quantity, product:products(name), batch:production_batches(batch_number)')
+      .eq('dispatch_id', id);
+
+    const storeName = ((dispatch.store as unknown as Record<string, unknown>)?.name as string) ?? '—';
+    const destName = ((dispatch.dest as unknown as Record<string, unknown>)?.name as string) ?? '—';
+
+    const mappedItems: DispatchItemRow[] = (items ?? []).map((item: Record<string, unknown>) => {
+      const product = item.product as Record<string, unknown> | null;
+      const batch = item.batch as Record<string, unknown> | null;
+      return {
+        product_name: (product?.name as string) ?? '—',
+        batch_number: (batch?.batch_number as string) ?? '—',
+        quantity: (item.quantity as number) ?? 0,
+      };
+    });
+
+    setData({
+      id: dispatch.id as string,
+      dispatch_number: dispatch.dispatch_number as string,
+      store_name: storeName,
+      destination_store_name: destName,
+      status: dispatch.status as DispatchData['status'],
+      dispatched_at: dispatch.dispatched_at as string ?? '',
+      items: mappedItems,
+    });
+    setLoading(false);
   }, [id]);
 
-  const handleMarkDispatched = () => {
+  useEffect(() => {
+    fetchData();
+  }, [fetchData]);
+
+  const handleMarkDispatched = async () => {
     setMarking(true);
-    setTimeout(() => {
-      setMarking(false);
-      showToast('success', 'Dispatch marked as dispatched!');
-    }, 1000);
+    try {
+      const nextStatus = data?.status === 'pending' ? 'dispatched' : 'in_transit';
+      await updateDispatchStatus(id, nextStatus);
+      showToast('success', 'Dispatch status updated!');
+      fetchData();
+    } catch {
+      showToast('error', 'Failed to update dispatch status');
+    }
+    setMarking(false);
   };
 
   if (loading) return <Skeleton />;
@@ -109,7 +123,7 @@ function DispatchDetail({ id }: { id: string }) {
         <div className="border-b border-border px-6 py-4">
           <div className="flex items-center justify-between">
             <div>
-              <h2 className="text-lg font-semibold text-foreground">{data.dispatchNumber}</h2>
+              <h2 className="text-lg font-semibold text-foreground">{data.dispatch_number}</h2>
               <p className="text-sm text-muted-foreground">Dispatch details and items</p>
             </div>
             <span className={cn('inline-flex items-center rounded-full px-3 py-1 text-xs font-medium', statusBadge[data.status])}>
@@ -121,15 +135,15 @@ function DispatchDetail({ id }: { id: string }) {
         <div className="grid gap-6 p-6 sm:grid-cols-2">
           <div>
             <p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">From Store</p>
-            <p className="mt-1 text-sm font-medium text-foreground">{data.storeName}</p>
+            <p className="mt-1 text-sm font-medium text-foreground">{data.store_name}</p>
           </div>
           <div>
             <p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">To Store</p>
-            <p className="mt-1 text-sm font-medium text-foreground">{data.destinationStoreName}</p>
+            <p className="mt-1 text-sm font-medium text-foreground">{data.destination_store_name}</p>
           </div>
           <div>
             <p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">Dispatch Date</p>
-            <p className="mt-1 text-sm font-medium text-foreground">{data.dispatchedAt}</p>
+            <p className="mt-1 text-sm font-medium text-foreground">{data.dispatched_at ? new Date(data.dispatched_at).toLocaleDateString() : '—'}</p>
           </div>
           <div>
             <p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">Items Count</p>
@@ -150,11 +164,16 @@ function DispatchDetail({ id }: { id: string }) {
           <tbody className="divide-y divide-border">
             {data.items.map((item, i) => (
               <tr key={i} className="transition-colors hover:bg-muted/30">
-                <td className="whitespace-nowrap px-4 py-3 text-sm text-foreground">{item.product}</td>
-                <td className="whitespace-nowrap px-4 py-3 text-sm text-muted-foreground">{item.batch}</td>
+                <td className="whitespace-nowrap px-4 py-3 text-sm text-foreground">{item.product_name}</td>
+                <td className="whitespace-nowrap px-4 py-3 text-sm text-muted-foreground">{item.batch_number}</td>
                 <td className="whitespace-nowrap px-4 py-3 text-right text-sm font-medium text-foreground">{item.quantity}</td>
               </tr>
             ))}
+            {data.items.length === 0 && (
+              <tr>
+                <td colSpan={3} className="py-8 text-center text-muted-foreground">No items in this dispatch.</td>
+              </tr>
+            )}
           </tbody>
         </table>
       </div>

@@ -9,36 +9,25 @@ import {
   ChefHat,
 } from 'lucide-react';
 import { cn } from '@bakeryos/ui';
+import { createClient } from '@/lib/supabase/client';
+
 interface RecipeData {
   id: string;
   name: string;
-  recipeCode: string;
-  productName: string | null;
-  yieldQuantity: number;
-  yieldUnit: string;
-  prepTime: number;
-  cookTime: number;
-  isActive: boolean;
-  ingredientCount: number;
-  totalCost: number;
+  recipe_code: string;
+  product_name: string | null;
+  yield_quantity: number;
+  yield_unit: string;
+  prep_time: number;
+  cook_time: number;
+  is_active: boolean;
+  ingredient_count: number;
 }
-
-const recipes: RecipeData[] = [
-  { id: '1', name: 'Classic Sourdough', recipeCode: 'RCP-26-00001', productName: 'Sourdough Boule', yieldQuantity: 2, yieldUnit: 'loaves', prepTime: 1440, cookTime: 45, isActive: true, ingredientCount: 5, totalCost: 2.80 },
-  { id: '2', name: 'Butter Croissant', recipeCode: 'RCP-26-00002', productName: 'Croissant', yieldQuantity: 12, yieldUnit: 'pieces', prepTime: 180, cookTime: 20, isActive: true, ingredientCount: 7, totalCost: 1.50 },
-  { id: '3', name: 'Chocolate Chip Cookies', recipeCode: 'RCP-26-00003', productName: 'Chocolate Chip Cookie', yieldQuantity: 24, yieldUnit: 'pieces', prepTime: 15, cookTime: 12, isActive: true, ingredientCount: 9, totalCost: 1.20 },
-  { id: '4', name: 'Blueberry Muffins', recipeCode: 'RCP-26-00004', productName: 'Blueberry Muffin', yieldQuantity: 12, yieldUnit: 'pieces', prepTime: 20, cookTime: 22, isActive: true, ingredientCount: 8, totalCost: 1.80 },
-  { id: '5', name: 'Cinnamon Roll Dough', recipeCode: 'RCP-26-00005', productName: 'Cinnamon Roll', yieldQuantity: 12, yieldUnit: 'pieces', prepTime: 120, cookTime: 25, isActive: true, ingredientCount: 6, totalCost: 2.00 },
-  { id: '6', name: 'Plain Bagel', recipeCode: 'RCP-26-00006', productName: null, yieldQuantity: 8, yieldUnit: 'pieces', prepTime: 60, cookTime: 18, isActive: false, ingredientCount: 5, totalCost: 0.90 },
-  { id: '7', name: 'Banana Bread', recipeCode: 'RCP-26-00007', productName: 'Banana Bread Loaf', yieldQuantity: 2, yieldUnit: 'loaves', prepTime: 15, cookTime: 55, isActive: true, ingredientCount: 7, totalCost: 3.20 },
-  { id: '8', name: 'Apple Pie Filling', recipeCode: 'RCP-26-00008', productName: 'Apple Pie (Whole)', yieldQuantity: 1, yieldUnit: 'pie', prepTime: 30, cookTime: 50, isActive: true, ingredientCount: 6, totalCost: 7.50 },
-  { id: '9', name: 'Fudgy Brownies', recipeCode: 'RCP-26-00009', productName: null, yieldQuantity: 16, yieldUnit: 'pieces', prepTime: 10, cookTime: 30, isActive: true, ingredientCount: 8, totalCost: 1.60 },
-  { id: '10', name: 'Focaccia', recipeCode: 'RCP-26-00010', productName: null, yieldQuantity: 1, yieldUnit: 'sheet', prepTime: 120, cookTime: 25, isActive: false, ingredientCount: 5, totalCost: 2.20 },
-];
 
 const statuses = ['All', 'Active', 'Inactive'];
 
 function formatMinutes(minutes: number): string {
+  if (!minutes) return '—';
   if (minutes >= 1440) return `${minutes / 1440}d ${(minutes % 1440) / 60}h`;
   if (minutes >= 60) return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
   return `${minutes}m`;
@@ -62,9 +51,6 @@ function Skeleton() {
               <div className="h-10 w-20 flex-1 rounded bg-muted" />
               <div className="h-10 w-16 flex-1 rounded bg-muted" />
               <div className="h-10 w-16 flex-1 rounded bg-muted" />
-              <div className="h-10 w-16 flex-1 rounded bg-muted" />
-              <div className="h-10 w-16 flex-1 rounded bg-muted" />
-              <div className="h-10 w-16 flex-1 rounded bg-muted" />
             </div>
           ))}
         </div>
@@ -75,23 +61,60 @@ function Skeleton() {
 
 export default function RecipesPage() {
   const [loading, setLoading] = useState(true);
+  const [recipes, setRecipes] = useState<RecipeData[]>([]);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('All');
 
   useEffect(() => {
-    const timer = setTimeout(() => setLoading(false), 800);
-    return () => clearTimeout(timer);
+    const supabase = createClient();
+    async function load() {
+      const { data: recipeRows } = await supabase
+        .from('recipes')
+        .select('id, name, recipe_code, product_id, yield_quantity, yield_unit, prep_time, cook_time, is_active')
+        .is('deleted_at', null)
+        .order('name');
+
+      if (!recipeRows || recipeRows.length === 0) {
+        setRecipes([]);
+        setLoading(false);
+        return;
+      }
+
+      const productIds = [...new Set(recipeRows.map((r) => r.product_id).filter(Boolean))];
+      const productNameMap = new Map<string, string>();
+      if (productIds.length > 0) {
+        const { data: prods } = await supabase.from('products').select('id, name').in('id', productIds);
+        for (const p of prods ?? []) productNameMap.set(p.id, p.name);
+      }
+
+      const recipeIds = recipeRows.map((r) => r.id);
+      const ingredientCountMap = new Map<string, number>();
+      if (recipeIds.length > 0) {
+        const { data: riRows } = await supabase.from('recipe_ingredients').select('recipe_id').in('recipe_id', recipeIds);
+        for (const ri of riRows ?? []) {
+          ingredientCountMap.set(ri.recipe_id, (ingredientCountMap.get(ri.recipe_id) ?? 0) + 1);
+        }
+      }
+
+      setRecipes(
+        recipeRows.map((r) => ({
+          ...r,
+          product_name: r.product_id ? productNameMap.get(r.product_id) ?? null : null,
+          ingredient_count: ingredientCountMap.get(r.id) ?? 0,
+        })),
+      );
+      setLoading(false);
+    }
+    load();
   }, []);
 
   const filtered = recipes.filter((r) => {
-    const matchSearch =
-      !search ||
-      r.name.toLowerCase().includes(search.toLowerCase()) ||
-      r.recipeCode.toLowerCase().includes(search.toLowerCase());
+    const q = search.toLowerCase();
+    const matchSearch = !search || r.name.toLowerCase().includes(q) || (r.recipe_code ?? '').toLowerCase().includes(q);
     const matchStatus =
       statusFilter === 'All' ||
-      (statusFilter === 'Active' && r.isActive) ||
-      (statusFilter === 'Inactive' && !r.isActive);
+      (statusFilter === 'Active' && r.is_active) ||
+      (statusFilter === 'Inactive' && !r.is_active);
     return matchSearch && matchStatus;
   });
 
@@ -149,7 +172,7 @@ export default function RecipesPage() {
                 <th className="px-4 py-3 text-left text-xs font-medium uppercase tracking-wider text-muted-foreground">Yield</th>
                 <th className="px-4 py-3 text-left text-xs font-medium uppercase tracking-wider text-muted-foreground">Prep Time</th>
                 <th className="px-4 py-3 text-left text-xs font-medium uppercase tracking-wider text-muted-foreground">Cook Time</th>
-                <th className="px-4 py-3 text-right text-xs font-medium uppercase tracking-wider text-muted-foreground">Cost</th>
+                <th className="px-4 py-3 text-left text-xs font-medium uppercase tracking-wider text-muted-foreground">Ingredients</th>
                 <th className="px-4 py-3 text-left text-xs font-medium uppercase tracking-wider text-muted-foreground">Status</th>
                 <th className="px-4 py-3 text-right text-xs font-medium uppercase tracking-wider text-muted-foreground">Actions</th>
               </tr>
@@ -158,7 +181,7 @@ export default function RecipesPage() {
               {paged.map((recipe) => (
                 <tr key={recipe.id} className="transition-colors hover:bg-muted/30">
                   <td className="whitespace-nowrap px-4 py-3">
-                    <span className="text-sm font-mono text-muted-foreground">{recipe.recipeCode}</span>
+                    <span className="text-sm font-mono text-muted-foreground">{recipe.recipe_code ?? '—'}</span>
                   </td>
                   <td className="whitespace-nowrap px-4 py-3">
                     <div className="flex items-center gap-3">
@@ -167,33 +190,33 @@ export default function RecipesPage() {
                       </div>
                       <div>
                         <p className="text-sm font-medium text-foreground">{recipe.name}</p>
-                        <p className="text-xs text-muted-foreground">{recipe.ingredientCount} ingredients</p>
+                        <p className="text-xs text-muted-foreground">{recipe.ingredient_count} ingredients</p>
                       </div>
                     </div>
                   </td>
                   <td className="whitespace-nowrap px-4 py-3 text-sm text-muted-foreground">
-                    {recipe.productName || '—'}
+                    {recipe.product_name || '—'}
                   </td>
                   <td className="whitespace-nowrap px-4 py-3 text-sm text-foreground">
-                    {recipe.yieldQuantity} {recipe.yieldUnit}
+                    {recipe.yield_quantity} {recipe.yield_unit}
                   </td>
                   <td className="whitespace-nowrap px-4 py-3 text-sm text-muted-foreground">
-                    {formatMinutes(recipe.prepTime)}
+                    {formatMinutes(recipe.prep_time)}
                   </td>
                   <td className="whitespace-nowrap px-4 py-3 text-sm text-muted-foreground">
-                    {formatMinutes(recipe.cookTime)}
+                    {formatMinutes(recipe.cook_time)}
                   </td>
-                  <td className="whitespace-nowrap px-4 py-3 text-right text-sm tabular-nums text-foreground">
-                    ${recipe.totalCost.toFixed(2)}
+                  <td className="whitespace-nowrap px-4 py-3 text-sm text-foreground">
+                    {recipe.ingredient_count}
                   </td>
                   <td className="whitespace-nowrap px-4 py-3">
                     <span className={cn(
                       'inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium',
-                      recipe.isActive
+                      recipe.is_active
                         ? 'bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400'
                         : 'bg-gray-100 text-gray-600 dark:bg-gray-800 dark:text-gray-400',
                     )}>
-                      {recipe.isActive ? 'Active' : 'Inactive'}
+                      {recipe.is_active ? 'Active' : 'Inactive'}
                     </span>
                   </td>
                   <td className="whitespace-nowrap px-4 py-3 text-right">
@@ -219,7 +242,7 @@ export default function RecipesPage() {
         </div>
 
         <div className="flex items-center justify-between text-sm text-muted-foreground">
-          <p>Showing 1-{Math.min(pageSize, filtered.length)} of {filtered.length} recipes</p>
+          <p>Showing {paged.length} of {filtered.length} recipes</p>
           <div className="flex items-center gap-2">
             <button
               disabled={currentPage <= 1}

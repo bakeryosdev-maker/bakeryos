@@ -38,18 +38,18 @@ export function SupabaseProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     async function initialize() {
-      const { data: { user } } = await supabase.auth.getUser();
+      console.log('[PROVIDER] initialize start');
+      const { data: { user }, error } = await supabase.auth.getUser();
+      console.log('[PROVIDER] initialize result:', { hasUser: !!user, error: error?.message });
       setUser(user);
       setLoading(false);
+      console.log('[PROVIDER] loading set to false');
     }
     initialize();
 
     const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
+      console.log('[PROVIDER] onAuthStateChange:', { event, hasSession: !!session, hasUser: !!session?.user });
       setUser(session?.user ?? null);
-
-      if (event === 'SIGNED_IN') {
-        router.refresh();
-      }
 
       if (event === 'SIGNED_OUT') {
         router.push('/login');

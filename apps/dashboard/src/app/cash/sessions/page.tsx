@@ -4,29 +4,20 @@ import { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { Plus, Search } from 'lucide-react';
 import { cn } from '@bakeryos/ui';
+import { createClient } from '@/lib/supabase/client';
+
 interface SessionData {
   id: string;
-  sessionNumber: string;
-  registerName: string;
-  storeName: string;
-  openingBalance: number;
-  closingBalance: number | null;
-  expectedBalance: number;
+  session_number: string;
+  register_name: string;
+  store_name: string;
+  opening_balance: number;
+  closing_balance: number | null;
+  expected_balance: number;
   status: 'open' | 'closed';
-  openedAt: string;
-  closedAt: string | null;
+  opened_at: string;
+  closed_at: string | null;
 }
-
-const sessions: SessionData[] = [
-  { id: '1', sessionNumber: 'CSH-26-00001', registerName: 'Main Counter', storeName: 'Downtown Bakery', openingBalance: 5000, closingBalance: null, expectedBalance: 12450, status: 'open', openedAt: '2026-06-21 08:00', closedAt: null },
-  { id: '2', sessionNumber: 'CSH-26-00002', registerName: 'Register 2', storeName: 'Downtown Bakery', openingBalance: 3000, closingBalance: 8750, expectedBalance: 8720, status: 'closed', openedAt: '2026-06-20 08:00', closedAt: '2026-06-20 18:30' },
-  { id: '3', sessionNumber: 'CSH-26-00003', registerName: 'Drive-Thru', storeName: 'Mall Kiosk', openingBalance: 2000, closingBalance: 5430, expectedBalance: 5400, status: 'closed', openedAt: '2026-06-20 09:00', closedAt: '2026-06-20 17:00' },
-  { id: '4', sessionNumber: 'CSH-26-00004', registerName: 'Kiosk', storeName: 'Mall Kiosk', openingBalance: 1500, closingBalance: null, expectedBalance: 3200, status: 'open', openedAt: '2026-06-21 10:00', closedAt: null },
-  { id: '5', sessionNumber: 'CSH-26-00005', registerName: 'Main Counter', storeName: 'Warehouse', openingBalance: 4000, closingBalance: 11200, expectedBalance: 11150, status: 'closed', openedAt: '2026-06-19 08:00', closedAt: '2026-06-19 17:45' },
-  { id: '6', sessionNumber: 'CSH-26-00006', registerName: 'Register 2', storeName: 'Mall Kiosk', openingBalance: 2500, closingBalance: 6800, expectedBalance: 6780, status: 'closed', openedAt: '2026-06-18 09:00', closedAt: '2026-06-18 18:00' },
-  { id: '7', sessionNumber: 'CSH-26-00007', registerName: 'Drive-Thru', storeName: 'Downtown Bakery', openingBalance: 1800, closingBalance: null, expectedBalance: 4100, status: 'open', openedAt: '2026-06-21 08:30', closedAt: null },
-  { id: '8', sessionNumber: 'CSH-26-00008', registerName: 'Kiosk', storeName: 'Warehouse', openingBalance: 3500, closingBalance: 9200, expectedBalance: 9250, status: 'closed', openedAt: '2026-06-17 08:00', closedAt: '2026-06-17 17:30' },
-];
 
 const statuses = ['All', 'Open', 'Closed'];
 
@@ -64,26 +55,57 @@ function Skeleton() {
 
 function SessionsList() {
   const [loading, setLoading] = useState(true);
+  const [sessions, setSessions] = useState<SessionData[]>([]);
+  const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('All');
 
   useEffect(() => {
-    const timer = setTimeout(() => setLoading(false), 800);
-    return () => clearTimeout(timer);
+    const supabase = createClient();
+    async function fetchSessions() {
+      const { data, error } = await supabase
+        .from('cash_sessions')
+        .select('id, session_number, opening_balance, closing_balance, expected_balance, status, opened_at, closed_at, cash_registers(name), stores(name)')
+        .order('opened_at', { ascending: false });
+      if (error) {
+        setError(error.message);
+        setLoading(false);
+        return;
+      }
+      const mapped: SessionData[] = (data ?? []).map((s: any) => ({
+        id: s.id,
+        session_number: s.session_number,
+        register_name: s.cash_registers?.name ?? '—',
+        store_name: s.stores?.name ?? '—',
+        opening_balance: s.opening_balance,
+        closing_balance: s.closing_balance,
+        expected_balance: s.expected_balance,
+        status: s.status,
+        opened_at: s.opened_at,
+        closed_at: s.closed_at,
+      }));
+      setSessions(mapped);
+      setLoading(false);
+    }
+    fetchSessions();
   }, []);
 
   const filtered = sessions.filter((s) => {
     const q = search.toLowerCase();
     const matchSearch =
       !search ||
-      s.sessionNumber.toLowerCase().includes(q) ||
-      s.registerName.toLowerCase().includes(q);
+      s.session_number.toLowerCase().includes(q) ||
+      s.register_name.toLowerCase().includes(q);
     const matchStatus =
       statusFilter === 'All' || s.status === statusFilter.toLowerCase();
     return matchSearch && matchStatus;
   });
 
   if (loading) return <Skeleton />;
+
+  if (error) {
+    return <div className="py-12 text-center text-destructive">{error}</div>;
+  }
 
   return (
     <div className="space-y-6">
@@ -144,23 +166,23 @@ function SessionsList() {
                 onClick={() => window.location.href = `/cash/sessions/${session.id}`}
               >
                 <td className="whitespace-nowrap px-4 py-3 text-sm font-medium text-foreground">
-                  {session.sessionNumber}
+                  {session.session_number}
                 </td>
                 <td className="whitespace-nowrap px-4 py-3 text-sm text-muted-foreground">
-                  {session.registerName}
+                  {session.register_name}
                 </td>
                 <td className="whitespace-nowrap px-4 py-3 text-sm text-muted-foreground">
-                  {session.storeName}
+                  {session.store_name}
                 </td>
                 <td className="whitespace-nowrap px-4 py-3 text-right text-sm tabular-nums text-foreground">
-                  ₹{session.openingBalance.toLocaleString('en-IN')}
+                  ₹{session.opening_balance.toLocaleString('en-IN')}
                 </td>
                 <td className="whitespace-nowrap px-4 py-3 text-right text-sm tabular-nums text-foreground">
-                  ₹{session.expectedBalance.toLocaleString('en-IN')}
+                  ₹{session.expected_balance.toLocaleString('en-IN')}
                 </td>
                 <td className="whitespace-nowrap px-4 py-3 text-right text-sm tabular-nums text-foreground">
-                  {session.closingBalance !== null
-                    ? `₹${session.closingBalance.toLocaleString('en-IN')}`
+                  {session.closing_balance !== null
+                    ? `₹${session.closing_balance.toLocaleString('en-IN')}`
                     : '—'}
                 </td>
                 <td className="whitespace-nowrap px-4 py-3">
@@ -172,7 +194,7 @@ function SessionsList() {
                   </span>
                 </td>
                 <td className="whitespace-nowrap px-4 py-3 text-sm text-muted-foreground">
-                  {session.openedAt}
+                  {new Date(session.opened_at).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })}
                 </td>
               </tr>
             ))}

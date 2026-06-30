@@ -7,27 +7,23 @@ import Link from 'next/link';
 import { cn } from '@bakeryos/ui';
 import { Input, Select, Textarea } from '@/components/ui/input';
 import { useToast } from '@/components/ui/toast';
+import { createClient } from '@/lib/supabase/client';
+import { createDispatchReceipt } from '@/lib/supabase/production-actions';
 
 interface DispatchItem {
-  product: string;
-  batch: string;
+  product_name: string;
+  batch_number: string;
   quantity: number;
 }
 
 interface DispatchOption {
   id: string;
-  dispatchNumber: string;
-  storeName: string;
-  destinationStoreName: string;
+  dispatch_number: string;
+  store_name: string;
+  destination_store_name: string;
   status: 'dispatched' | 'in_transit';
   items: DispatchItem[];
 }
-
-const availableDispatches: DispatchOption[] = [
-  { id: '2', dispatchNumber: 'DSP-002', storeName: 'Westside Warehouse', destinationStoreName: 'Central Cafe', status: 'dispatched', items: [{ product: 'Croissant', batch: 'B-2026-002', quantity: 30 }, { product: 'Cake', batch: 'B-2026-003', quantity: 5 }, { product: 'Sourdough Loaf', batch: 'B-2026-001', quantity: 8 }, { product: 'Baguette', batch: 'B-2026-004', quantity: 12 }, { product: 'Croissant', batch: 'B-2026-005', quantity: 10 }] },
-  { id: '3', dispatchNumber: 'DSP-003', storeName: 'Downtown Bakery', destinationStoreName: 'Mall Outlet', status: 'in_transit', items: [{ product: 'Cake', batch: 'B-2026-003', quantity: 3 }, { product: 'Sourdough Loaf', batch: 'B-2026-004', quantity: 6 }] },
-  { id: '7', dispatchNumber: 'DSP-007', storeName: 'Central Cafe', destinationStoreName: 'Westside Warehouse', status: 'dispatched', items: [{ product: 'Baguette', batch: 'B-2026-002', quantity: 15 }, { product: 'Croissant', batch: 'B-2026-005', quantity: 10 }, { product: 'Sourdough Loaf', batch: 'B-2026-004', quantity: 5 }] },
-];
 
 const receiptStatuses = [
   { value: 'received', label: 'Received (All items accounted for)' },
@@ -42,24 +38,67 @@ function ReceiptForm() {
   const [selectedDispatch, setSelectedDispatch] = useState('');
   const [receiptStatus, setReceiptStatus] = useState('');
   const [receiptNotes, setReceiptNotes] = useState('');
+  const [availableDispatches, setAvailableDispatches] = useState<DispatchOption[]>([]);
   const { showToast } = useToast();
 
   useEffect(() => {
-    const timer = setTimeout(() => setLoading(false), 800);
-    return () => clearTimeout(timer);
+    const supabase = createClient();
+    async function fetchDispatches() {
+      const { data, error } = await supabase
+        .from('dispatches')
+        .select('id, dispatch_number, status, store:stores!dispatches_store_id_fkey(name), dest:stores!dispatches_destination_store_id_fkey(name)')
+        .is('deleted_at', null)
+        .in('status', ['dispatched', 'in_transit'])
+        .order('created_at', { ascending: false });
+
+      if (!error && data) {
+        const dispatches: DispatchOption[] = [];
+        for (const d of data) {
+          const dRec = d as Record<string, unknown>;
+          const { data: items } = await supabase
+            .from('dispatch_items')
+            .select('quantity, product:products(name), batch:production_batches(batch_number)')
+            .eq('dispatch_id', dRec.id as string);
+
+          dispatches.push({
+            id: dRec.id as string,
+            dispatch_number: dRec.dispatch_number as string,
+            store_name: (dRec.store as Record<string, unknown> | null)?.name as string ?? '—',
+            destination_store_name: (dRec.dest as Record<string, unknown> | null)?.name as string ?? '—',
+            status: dRec.status as DispatchOption['status'],
+            items: (items ?? []).map((item: Record<string, unknown>) => ({
+              product_name: ((item.product as Record<string, unknown> | null)?.name as string) ?? '—',
+              batch_number: ((item.batch as Record<string, unknown> | null)?.batch_number as string) ?? '—',
+              quantity: (item.quantity as number) ?? 0,
+            })),
+          });
+        }
+        setAvailableDispatches(dispatches);
+      }
+      setLoading(false);
+    }
+    fetchDispatches();
   }, []);
 
   const dispatch = availableDispatches.find((d) => d.id === selectedDispatch);
 
-  const handleConfirm = () => {
+  const handleConfirm = async () => {
     if (!selectedDispatch) { showToast('error', 'Please select a dispatch.'); return; }
     if (!receiptStatus) { showToast('error', 'Please select receipt status.'); return; }
     setSaving(true);
-    setTimeout(() => {
-      setSaving(false);
+    try {
+      await createDispatchReceipt({
+        dispatch_id: selectedDispatch,
+        status: receiptStatus,
+        notes: receiptNotes || undefined,
+      });
       showToast('success', 'Receipt confirmed successfully!');
       setTimeout(() => router.push('/production/dispatch'), 1500);
-    }, 1000);
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : 'Failed to confirm receipt';
+      showToast('error', message);
+      setSaving(false);
+    }
   };
 
   if (loading) {
@@ -88,7 +127,7 @@ function ReceiptForm() {
           <option value="">Choose a dispatch to receive</option>
           {availableDispatches.map((d) => (
             <option key={d.id} value={d.id}>
-              {d.dispatchNumber} — {d.storeName} → {d.destinationStoreName} ({d.status.replace(/_/g, ' ')})
+              {d.dispatch_number} — {d.store_name} → {d.destination_store_name} ({d.status.replace(/_/g, ' ')})
             </option>
           ))}
         </Select>
@@ -96,8 +135,8 @@ function ReceiptForm() {
         {dispatch && (
           <>
             <div className="grid gap-6 sm:grid-cols-2">
-              <Input label="From Store" value={dispatch.storeName} disabled />
-              <Input label="To Store" value={dispatch.destinationStoreName} disabled />
+              <Input label="From Store" value={dispatch.store_name} disabled />
+              <Input label="To Store" value={dispatch.destination_store_name} disabled />
             </div>
 
             <div className="border-t border-border pt-6">
@@ -114,8 +153,8 @@ function ReceiptForm() {
                   <tbody className="divide-y divide-border">
                     {dispatch.items.map((item, i) => (
                       <tr key={i} className="hover:bg-muted/30">
-                        <td className="px-3 py-2 text-sm text-foreground">{item.product}</td>
-                        <td className="px-3 py-2 text-sm text-muted-foreground">{item.batch}</td>
+                        <td className="px-3 py-2 text-sm text-foreground">{item.product_name}</td>
+                        <td className="px-3 py-2 text-sm text-muted-foreground">{item.batch_number}</td>
                         <td className="px-3 py-2 text-right text-sm font-medium text-foreground">{item.quantity}</td>
                       </tr>
                     ))}

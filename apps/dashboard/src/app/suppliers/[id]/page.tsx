@@ -27,53 +27,41 @@ import { Tabs, TabList, Tab, TabPanel } from '@/components/ui/tabs';
 import { Input, Select, Textarea } from '@/components/ui/input';
 import { Toggle } from '@/components/ui/toggle';
 import { useToast } from '@/components/ui/toast';
+import { createClient } from '@/lib/supabase/client';
+import { updateSupplier } from '@/lib/supabase/actions';
 
 interface ContactEntry {
+  id?: string;
   name: string;
   email: string;
   phone: string;
+  is_primary?: boolean;
+  contact_type?: string;
 }
 
 interface PurchaseOrder {
   id: string;
-  orderId: string;
-  store: string;
-  status: 'pending' | 'confirmed' | 'shipped' | 'delivered' | 'cancelled';
-  items: number;
-  total: number;
-  date: string;
-  expectedDate: string;
-  deliveredDate: string | null;
-}
-
-interface PaymentRecord {
-  id: string;
-  date: string;
-  description: string;
-  amount: number;
-  type: 'payment' | 'purchase';
+  order_number: string;
+  status: string;
+  total_amount: number;
+  order_date: string;
+  expected_delivery: string | null;
+  notes: string | null;
 }
 
 interface SupplierData {
   id: string;
-  code: string;
+  supplier_code: string;
   name: string;
   category: string;
-  gstNumber: string;
-  panNumber: string;
-  paymentTerms: string;
+  gst_number: string;
+  pan_number: string;
+  payment_terms: string;
   website: string;
-  tags: string;
+  tags: string[];
   notes: string;
-  status: 'Active' | 'Inactive';
+  is_active: boolean;
   rating: number;
-  primaryContact: string;
-  email: string;
-  phone: string;
-  secondaryContact: string;
-  secondaryEmail: string;
-  secondaryPhone: string;
-  additionalContacts: ContactEntry[];
   street: string;
   city: string;
   state: string;
@@ -81,17 +69,17 @@ interface SupplierData {
   country: string;
   latitude: string;
   longitude: string;
-  bankName: string;
-  accountHolder: string;
-  accountNumber: string;
-  ifscCode: string;
-  creditLimit: number;
-  outstandingBalance: number;
-  totalPurchases: number;
-  lastOrderDate: string;
-  avgLeadTime: string;
+  bank_name: string;
+  bank_account_holder: string;
+  bank_account_number: string;
+  bank_ifsc: string;
+  credit_limit: number;
+  outstanding_balance: number;
+  total_purchases: number;
+  last_order_date: string;
+  avg_lead_time_days: number;
+  contacts: ContactEntry[];
   orders: PurchaseOrder[];
-  payments: PaymentRecord[];
 }
 
 const categoryLabels: Record<string, string> = {
@@ -135,167 +123,50 @@ const tabs = [
   { value: 'payments', label: 'Payments', icon: CreditCard },
 ];
 
-const mockSuppliers: Record<string, SupplierData> = {
-  '1': {
-    id: '1', code: 'SUP-001', name: 'Golden Fields Flour Mill', category: 'ingredient',
-    gstNumber: '29ABCDE1234F1Z5', panNumber: 'ABCDE1234F', paymentTerms: 'net_30',
-    website: 'https://goldenfields.in', tags: 'artisan, organic, wholesale', notes: 'Premium flour supplier since 1995.',
-    status: 'Active', rating: 5,
-    primaryContact: 'Rajesh Kumar', email: 'rajesh@goldenfields.in', phone: '+91-98765-43201',
-    secondaryContact: 'Anita Verma', secondaryEmail: 'anita@goldenfields.in', secondaryPhone: '+91-98765-43211',
-    additionalContacts: [],
-    street: '45, Industrial Area Phase II', city: 'Chandigarh', state: 'Punjab', zip: '160002', country: 'India',
-    latitude: '30.7333', longitude: '76.7794',
-    bankName: 'State Bank of India', accountHolder: 'Golden Fields Flour Mill', accountNumber: 'XXXXXXXX1234', ifscCode: 'SBIN0001234',
-    creditLimit: 50000, outstandingBalance: 0, totalPurchases: 342000, lastOrderDate: '2026-06-15', avgLeadTime: '3 days',
-    orders: [
-      { id: 'po1', orderId: 'PO-2026-001', store: 'Downtown Bakery', status: 'delivered', items: 5, total: 28500, date: '2026-06-01', expectedDate: '2026-06-05', deliveredDate: '2026-06-04' },
-      { id: 'po2', orderId: 'PO-2026-004', store: 'Westside Warehouse', status: 'shipped', items: 3, total: 18000, date: '2026-06-10', expectedDate: '2026-06-14', deliveredDate: null },
-      { id: 'po3', orderId: 'PO-2026-008', store: 'Downtown Bakery', status: 'confirmed', items: 4, total: 22000, date: '2026-06-16', expectedDate: '2026-06-20', deliveredDate: null },
-      { id: 'po4', orderId: 'PO-2026-012', store: 'East Side Bakery', status: 'pending', items: 2, total: 9500, date: '2026-06-18', expectedDate: '2026-06-22', deliveredDate: null },
-      { id: 'po5', orderId: 'PO-2026-015', store: 'Central Cafe', status: 'delivered', items: 6, total: 34000, date: '2026-05-28', expectedDate: '2026-06-02', deliveredDate: '2026-06-01' },
-    ],
-    payments: [
-      { id: 'pmt1', date: '2026-06-10', description: 'Payment for PO-2026-001', amount: -28500, type: 'payment' },
-      { id: 'pmt2', date: '2026-06-05', description: 'Purchase - Flour (5 ton)', amount: 28500, type: 'purchase' },
-      { id: 'pmt3', date: '2026-05-25', description: 'Payment for PO-2026-002', amount: -15000, type: 'payment' },
-      { id: 'pmt4', date: '2026-05-20', description: 'Purchase - Flour (3 ton)', amount: 15000, type: 'purchase' },
-    ],
-  },
-  '2': {
-    id: '2', code: 'SUP-002', name: 'Sweet Crystals Sugar Co.', category: 'ingredient',
-    gstNumber: '29FGHIJ5678K2L6', panNumber: 'FGHIJ5678K', paymentTerms: 'net_15',
-    website: '', tags: 'sugar, wholesale', notes: '',
-    status: 'Active', rating: 4,
-    primaryContact: 'Priya Sharma', email: 'priya@sweetcrystals.in', phone: '+91-98765-43202',
-    secondaryContact: '', secondaryEmail: '', secondaryPhone: '',
-    additionalContacts: [],
-    street: '12, Sugar Mill Road', city: 'Lucknow', state: 'Uttar Pradesh', zip: '226001', country: 'India',
-    latitude: '26.8467', longitude: '80.9462',
-    bankName: 'Punjab National Bank', accountHolder: 'Sweet Crystals Sugar Co.', accountNumber: 'XXXXXXXX5678', ifscCode: 'PUNB0005678',
-    creditLimit: 30000, outstandingBalance: 12500, totalPurchases: 189000, lastOrderDate: '2026-06-12', avgLeadTime: '5 days',
-    orders: [
-      { id: 'po6', orderId: 'PO-2026-002', store: 'Downtown Bakery', status: 'delivered', items: 2, total: 12000, date: '2026-05-25', expectedDate: '2026-05-30', deliveredDate: '2026-05-28' },
-      { id: 'po7', orderId: 'PO-2026-009', store: 'Central Cafe', status: 'shipped', items: 1, total: 6500, date: '2026-06-14', expectedDate: '2026-06-18', deliveredDate: null },
-    ],
-    payments: [
-      { id: 'pmt5', date: '2026-06-01', description: 'Purchase - Sugar (500 kg)', amount: 12500, type: 'purchase' },
-    ],
-  },
-  '3': {
-    id: '3', code: 'SUP-003', name: 'FreshCrate Packaging Pvt Ltd', category: 'packaging',
-    gstNumber: '29KLMNO9012P3M7', panNumber: 'KLMNO9012P', paymentTerms: 'net_30',
-    website: 'https://freshcrate.com', tags: 'boxes, eco-friendly', notes: 'Sustainable packaging options available.',
-    status: 'Active', rating: 3,
-    primaryContact: 'Amit Patel', email: 'amit@freshcrate.com', phone: '+91-98765-43203',
-    secondaryContact: 'Neha Kapoor', secondaryEmail: 'neha@freshcrate.com', secondaryPhone: '+91-98765-43212',
-    additionalContacts: [],
-    street: '78, Packaging Hub', city: 'Pune', state: 'Maharashtra', zip: '411001', country: 'India',
-    latitude: '18.5204', longitude: '73.8567',
-    bankName: 'HDFC Bank', accountHolder: 'FreshCrate Packaging Pvt Ltd', accountNumber: 'XXXXXXXX9012', ifscCode: 'HDFC0009012',
-    creditLimit: 25000, outstandingBalance: 28000, totalPurchases: 156000, lastOrderDate: '2026-06-08', avgLeadTime: '4 days',
-    orders: [
-      { id: 'po8', orderId: 'PO-2026-003', store: 'Westside Warehouse', status: 'delivered', items: 10, total: 22000, date: '2026-05-20', expectedDate: '2026-05-25', deliveredDate: '2026-05-24' },
-      { id: 'po9', orderId: 'PO-2026-010', store: 'Downtown Bakery', status: 'pending', items: 8, total: 18000, date: '2026-06-17', expectedDate: '2026-06-21', deliveredDate: null },
-    ],
-    payments: [
-      { id: 'pmt6', date: '2026-06-05', description: 'Purchase - Boxes (1000 pcs)', amount: 28000, type: 'purchase' },
-    ],
-  },
-  '4': {
-    id: '4', code: 'SUP-004', name: 'Green Valley Dairy', category: 'ingredient',
-    gstNumber: '29PQRST3456U4N8', panNumber: 'PQRST3456U', paymentTerms: 'due_on_receipt',
-    website: '', tags: 'dairy, fresh, organic', notes: 'Fresh dairy delivery daily by 6 AM.',
-    status: 'Active', rating: 5,
-    primaryContact: 'Sneha Reddy', email: 'sneha@greenvalley.in', phone: '+91-98765-43204',
-    secondaryContact: 'Mohan Rao', secondaryEmail: 'mohan@greenvalley.in', secondaryPhone: '+91-98765-43213',
-    additionalContacts: [],
-    street: '5, Dairy Farm Road', city: 'Bengaluru', state: 'Karnataka', zip: '560001', country: 'India',
-    latitude: '12.9716', longitude: '77.5946',
-    bankName: 'Canara Bank', accountHolder: 'Green Valley Dairy', accountNumber: 'XXXXXXXX3456', ifscCode: 'CANB0003456',
-    creditLimit: 40000, outstandingBalance: 0, totalPurchases: 275000, lastOrderDate: '2026-06-17', avgLeadTime: '1 day',
-    orders: [
-      { id: 'po10', orderId: 'PO-2026-005', store: 'Central Cafe', status: 'delivered', items: 4, total: 8000, date: '2026-06-15', expectedDate: '2026-06-16', deliveredDate: '2026-06-16' },
-      { id: 'po11', orderId: 'PO-2026-011', store: 'Downtown Bakery', status: 'confirmed', items: 6, total: 12000, date: '2026-06-18', expectedDate: '2026-06-19', deliveredDate: null },
-    ],
-    payments: [
-      { id: 'pmt7', date: '2026-06-16', description: 'Payment for PO-2026-005', amount: -8000, type: 'payment' },
-      { id: 'pmt8', date: '2026-06-15', description: 'Purchase - Dairy products', amount: 8000, type: 'purchase' },
-    ],
-  },
-  '5': {
-    id: '5', code: 'SUP-005', name: 'BakePro Equipment Solutions', category: 'equipment',
-    gstNumber: '29UVWXY7890Z5P9', panNumber: 'UVWXY7890Z', paymentTerms: 'net_60',
-    website: 'https://bakepro.com', tags: 'ovens, mixers, equipment', notes: 'Authorized service center for all BakePro equipment.',
-    status: 'Active', rating: 4,
-    primaryContact: 'Vikram Singh', email: 'vikram@bakepro.com', phone: '+91-98765-43205',
-    secondaryContact: '', secondaryEmail: '', secondaryPhone: '',
-    additionalContacts: [],
-    street: '200, Tech Park Road', city: 'Gurugram', state: 'Haryana', zip: '122001', country: 'India',
-    latitude: '28.4595', longitude: '77.0266',
-    bankName: 'ICICI Bank', accountHolder: 'BakePro Equipment Solutions', accountNumber: 'XXXXXXXX7890', ifscCode: 'ICIC0007890',
-    creditLimit: 100000, outstandingBalance: 45000, totalPurchases: 52000, lastOrderDate: '2026-05-30', avgLeadTime: '14 days',
-    orders: [
-      { id: 'po12', orderId: 'PO-2026-006', store: 'Downtown Bakery', status: 'delivered', items: 1, total: 45000, date: '2026-04-15', expectedDate: '2026-05-01', deliveredDate: '2026-04-28' },
-    ],
-    payments: [
-      { id: 'pmt9', date: '2026-05-01', description: 'Purchase - Deck Oven', amount: 45000, type: 'purchase' },
-    ],
-  },
-  '6': {
-    id: '6', code: 'SUP-006', name: 'Organic Harvest Suppliers', category: 'ingredient',
-    gstNumber: '29ZABCD1234E6Q1', panNumber: 'ZABCD1234E', paymentTerms: 'immediate',
-    website: '', tags: 'organic, grains', notes: '',
-    status: 'Inactive', rating: 4,
-    primaryContact: 'Anita Gupta', email: 'anita@organicharvest.in', phone: '+91-98765-43206',
-    secondaryContact: '', secondaryEmail: '', secondaryPhone: '',
-    additionalContacts: [],
-    street: '33, Organic Market', city: 'Jaipur', state: 'Rajasthan', zip: '302001', country: 'India',
-    latitude: '26.9124', longitude: '75.7873',
-    bankName: 'Bank of Baroda', accountHolder: 'Organic Harvest Suppliers', accountNumber: 'XXXXXXXX1234', ifscCode: 'BARB0001234',
-    creditLimit: 20000, outstandingBalance: 0, totalPurchases: 89000, lastOrderDate: '2026-04-20', avgLeadTime: '4 days',
-    orders: [],
-    payments: [],
-  },
-  '7': {
-    id: '7', code: 'SUP-007', name: 'BoxIt Corrugated & More', category: 'packaging',
-    gstNumber: '29EFGHI5678J7R2', panNumber: 'EFGHI5678J', paymentTerms: 'net_15',
-    website: '', tags: 'corrugated, boxes', notes: '',
-    status: 'Active', rating: 3,
-    primaryContact: 'Rohan Mehta', email: 'rohan@boxit.in', phone: '+91-98765-43207',
-    secondaryContact: '', secondaryEmail: '', secondaryPhone: '',
-    additionalContacts: [],
-    street: '56, Industrial Estate', city: 'Ahmedabad', state: 'Gujarat', zip: '380001', country: 'India',
-    latitude: '23.0225', longitude: '72.5714',
-    bankName: 'Axis Bank', accountHolder: 'BoxIt Corrugated & More', accountNumber: 'XXXXXXXX5678', ifscCode: 'UTIB0005678',
-    creditLimit: 15000, outstandingBalance: 8500, totalPurchases: 128000, lastOrderDate: '2026-06-10', avgLeadTime: '3 days',
-    orders: [
-      { id: 'po13', orderId: 'PO-2026-007', store: 'Westside Warehouse', status: 'delivered', items: 3, total: 8500, date: '2026-06-05', expectedDate: '2026-06-08', deliveredDate: '2026-06-07' },
-    ],
-    payments: [
-      { id: 'pmt10', date: '2026-06-07', description: 'Purchase - Corrugated boxes', amount: 8500, type: 'purchase' },
-    ],
-  },
-  '8': {
-    id: '8', code: 'SUP-008', name: 'SpiceRoute Trading Co.', category: 'other',
-    gstNumber: '29JKLMN9012O8S3', panNumber: 'JKLMN9012O', paymentTerms: 'net_30',
-    website: 'https://spiceroute.com', tags: 'spices, trading, imports', notes: 'International spice importer.',
-    status: 'Active', rating: 5,
-    primaryContact: 'Deepa Nair', email: 'deepa@spiceroute.com', phone: '+91-98765-43208',
-    secondaryContact: '', secondaryEmail: '', secondaryPhone: '',
-    additionalContacts: [],
-    street: '22, Trade Centre', city: 'Kochi', state: 'Kerala', zip: '682001', country: 'India',
-    latitude: '9.9312', longitude: '76.2673',
-    bankName: 'Federal Bank', accountHolder: 'SpiceRoute Trading Co.', accountNumber: 'XXXXXXXX9012', ifscCode: 'FDRL0009012',
-    creditLimit: 10000, outstandingBalance: 3200, totalPurchases: 43000, lastOrderDate: '2026-06-05', avgLeadTime: '7 days',
-    orders: [
-      { id: 'po14', orderId: 'PO-2026-013', store: 'Downtown Bakery', status: 'delivered', items: 2, total: 3200, date: '2026-06-01', expectedDate: '2026-06-08', deliveredDate: '2026-06-06' },
-    ],
-    payments: [
-      { id: 'pmt11', date: '2026-06-06', description: 'Purchase - Spices (assorted)', amount: 3200, type: 'purchase' },
-    ],
-  },
-};
+async function fetchSupplier(id: string): Promise<SupplierData | null> {
+  const supabase = createClient();
+  const { data, error } = await supabase
+    .from('suppliers')
+    .select('*, contacts:supplier_contacts(*), orders:supplier_orders(*)')
+    .eq('id', id)
+    .is('deleted_at', null)
+    .single();
+
+  if (error || !data) return null;
+
+  return {
+    id: data.id,
+    supplier_code: data.supplier_code ?? '',
+    name: data.name ?? '',
+    category: data.category ?? '',
+    gst_number: data.gst_number ?? '',
+    pan_number: data.pan_number ?? '',
+    payment_terms: data.payment_terms ?? '',
+    website: data.website ?? '',
+    tags: data.tags ?? [],
+    notes: data.notes ?? '',
+    is_active: data.is_active ?? true,
+    rating: data.rating ?? 0,
+    street: data.street ?? '',
+    city: data.city ?? '',
+    state: data.state ?? '',
+    zip: data.zip ?? '',
+    country: data.country ?? '',
+    latitude: data.latitude ?? '',
+    longitude: data.longitude ?? '',
+    bank_name: data.bank_name ?? '',
+    bank_account_holder: data.bank_account_holder ?? '',
+    bank_account_number: data.bank_account_number ?? '',
+    bank_ifsc: data.bank_ifsc ?? '',
+    credit_limit: data.credit_limit ?? 0,
+    outstanding_balance: data.outstanding_balance ?? 0,
+    total_purchases: data.total_purchases ?? 0,
+    last_order_date: data.last_order_date ?? '',
+    avg_lead_time_days: data.avg_lead_time_days ?? 0,
+    contacts: data.contacts ?? [],
+    orders: data.orders ?? [],
+  };
+}
 
 function Skeleton() {
   return (
@@ -353,20 +224,18 @@ function DetailsTab({
   errors: Record<string, string>;
 }) {
   const [tagInput, setTagInput] = useState('');
-  const tags = data.tags ? data.tags.split(',').map((t) => t.trim()).filter(Boolean) : [];
+  const tags = data.tags ?? [];
 
   const addTag = () => {
     const trimmed = tagInput.trim();
     if (trimmed && !tags.includes(trimmed)) {
-      const newTags = [...tags, trimmed].join(', ');
-      onChange({ tags: newTags });
+      onChange({ tags: [...tags, trimmed] });
       setTagInput('');
     }
   };
 
   const removeTag = (tagToRemove: string) => {
-    const newTags = tags.filter((t) => t !== tagToRemove).join(', ');
-    onChange({ tags: newTags });
+    onChange({ tags: tags.filter((t) => t !== tagToRemove) });
   };
 
   const handleTagKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
@@ -381,14 +250,14 @@ function DetailsTab({
       <div className="grid gap-6 sm:grid-cols-2">
         <Input
           label="Supplier Code"
-          value={data.code}
+          value={data.supplier_code}
           readOnly
           className="bg-muted/50"
         />
         <div className="flex items-center gap-4">
           <Toggle
-            checked={data.status === 'Active'}
-            onChange={(v) => onChange({ status: v ? 'Active' : 'Inactive' })}
+            checked={data.is_active}
+            onChange={(v) => onChange({ is_active: v })}
             label="Active Supplier"
           />
         </div>
@@ -411,20 +280,20 @@ function DetailsTab({
         </Select>
         <Input
           label="GST Number"
-          value={data.gstNumber}
-          onChange={(e) => onChange({ gstNumber: e.target.value })}
+          value={data.gst_number}
+          onChange={(e) => onChange({ gst_number: e.target.value })}
           placeholder="29ABCDE1234F1Z5"
         />
         <Input
           label="PAN Number"
-          value={data.panNumber}
-          onChange={(e) => onChange({ panNumber: e.target.value })}
+          value={data.pan_number}
+          onChange={(e) => onChange({ pan_number: e.target.value })}
           placeholder="ABCDE1234F"
         />
         <Select
           label="Payment Terms"
-          value={data.paymentTerms}
-          onChange={(e) => onChange({ paymentTerms: e.target.value })}
+          value={data.payment_terms}
+          onChange={(e) => onChange({ payment_terms: e.target.value })}
         >
           <option value="">Select payment terms</option>
           {paymentTermOptions.map((pt) => (
@@ -503,22 +372,48 @@ function ContactTab({
   data: SupplierData;
   onChange: (updates: Partial<SupplierData>) => void;
 }) {
+  const primaryContact = data.contacts.find((c) => c.is_primary) ?? data.contacts[0] ?? { name: '', email: '', phone: '', is_primary: true, contact_type: 'primary' };
+  const secondaryContact = data.contacts.find((c) => !c.is_primary && c.contact_type === 'secondary') ?? { name: '', email: '', phone: '' };
+  const additionalContacts = data.contacts.filter((c) => !c.is_primary && c.contact_type !== 'secondary');
+
+  const updatePrimaryContact = (field: string, value: string) => {
+    const updated = data.contacts.map((c) =>
+      c.is_primary ? { ...c, [field]: value } : c,
+    );
+    if (!updated.some((c) => c.is_primary)) {
+      updated.push({ name: primaryContact.name, email: primaryContact.email, phone: primaryContact.phone, is_primary: true, contact_type: 'primary', [field]: value });
+    }
+    onChange({ contacts: updated });
+  };
+
+  const updateSecondaryContact = (field: string, value: string) => {
+    const idx = data.contacts.findIndex((c) => !c.is_primary && c.contact_type === 'secondary');
+    if (idx >= 0) {
+      const updated = data.contacts.map((c, i) => i === idx ? { ...c, [field]: value } : c);
+      onChange({ contacts: updated });
+    } else {
+      onChange({ contacts: [...data.contacts, { name: '', email: '', phone: '', is_primary: false, contact_type: 'secondary', [field]: value }] });
+    }
+  };
+
   const addContact = () => {
     onChange({
-      additionalContacts: [...data.additionalContacts, { name: '', email: '', phone: '' }],
+      contacts: [...data.contacts, { name: '', email: '', phone: '', is_primary: false, contact_type: 'additional' }],
     });
   };
 
-  const updateContact = (index: number, updates: Partial<ContactEntry>) => {
-    const updated = data.additionalContacts.map((c, i) =>
-      i === index ? { ...c, ...updates } : c,
-    );
-    onChange({ additionalContacts: updated });
+  const updateAdditionalContact = (index: number, field: string, value: string) => {
+    const additionalIdx = data.contacts.filter((c) => !c.is_primary && c.contact_type !== 'secondary');
+    const globalIdx = data.contacts.indexOf(additionalIdx[index]);
+    const updated = data.contacts.map((c, i) => i === globalIdx ? { ...c, [field]: value } : c);
+    onChange({ contacts: updated });
   };
 
   const removeContact = (index: number) => {
+    const additionalIdx = data.contacts.filter((c) => !c.is_primary && c.contact_type !== 'secondary');
+    const globalIdx = data.contacts.indexOf(additionalIdx[index]);
     onChange({
-      additionalContacts: data.additionalContacts.filter((_, i) => i !== index),
+      contacts: data.contacts.filter((_, i) => i !== globalIdx),
     });
   };
 
@@ -529,21 +424,21 @@ function ContactTab({
         <div className="grid gap-6 sm:grid-cols-2">
           <Input
             label="Primary Contact Name"
-            value={data.primaryContact}
-            onChange={(e) => onChange({ primaryContact: e.target.value })}
+            value={primaryContact.name}
+            onChange={(e) => updatePrimaryContact('name', e.target.value)}
             placeholder="Rajesh Kumar"
           />
           <Input
             label="Email"
             type="email"
-            value={data.email}
-            onChange={(e) => onChange({ email: e.target.value })}
+            value={primaryContact.email}
+            onChange={(e) => updatePrimaryContact('email', e.target.value)}
             placeholder="rajesh@example.com"
           />
           <Input
             label="Phone"
-            value={data.phone}
-            onChange={(e) => onChange({ phone: e.target.value })}
+            value={primaryContact.phone}
+            onChange={(e) => updatePrimaryContact('phone', e.target.value)}
             placeholder="+91-98765-43201"
           />
         </div>
@@ -553,21 +448,21 @@ function ContactTab({
         <div className="grid gap-6 sm:grid-cols-2">
           <Input
             label="Secondary Contact Name"
-            value={data.secondaryContact}
-            onChange={(e) => onChange({ secondaryContact: e.target.value })}
+            value={secondaryContact.name}
+            onChange={(e) => updateSecondaryContact('name', e.target.value)}
             placeholder="Anita Sharma"
           />
           <Input
             label="Secondary Email"
             type="email"
-            value={data.secondaryEmail}
-            onChange={(e) => onChange({ secondaryEmail: e.target.value })}
+            value={secondaryContact.email}
+            onChange={(e) => updateSecondaryContact('email', e.target.value)}
             placeholder="anita@example.com"
           />
           <Input
             label="Secondary Phone"
-            value={data.secondaryPhone}
-            onChange={(e) => onChange({ secondaryPhone: e.target.value })}
+            value={secondaryContact.phone}
+            onChange={(e) => updateSecondaryContact('phone', e.target.value)}
             placeholder="+91-98765-43209"
           />
         </div>
@@ -584,10 +479,10 @@ function ContactTab({
             Add Contact
           </button>
         </div>
-        {data.additionalContacts.length > 0 ? (
+        {additionalContacts.length > 0 ? (
           <div className="space-y-4">
-            {data.additionalContacts.map((contact, index) => (
-              <div key={index} className="rounded-lg border border-border p-4">
+            {additionalContacts.map((contact, index) => (
+              <div key={contact.id ?? index} className="rounded-lg border border-border p-4">
                 <div className="mb-3 flex items-center justify-between">
                   <span className="text-xs font-medium text-muted-foreground">Contact #{index + 1}</span>
                   <button
@@ -601,18 +496,18 @@ function ContactTab({
                 <div className="grid gap-4 sm:grid-cols-3">
                   <Input
                     value={contact.name}
-                    onChange={(e) => updateContact(index, { name: e.target.value })}
+                    onChange={(e) => updateAdditionalContact(index, 'name', e.target.value)}
                     placeholder="Contact name"
                   />
                   <Input
                     type="email"
                     value={contact.email}
-                    onChange={(e) => updateContact(index, { email: e.target.value })}
+                    onChange={(e) => updateAdditionalContact(index, 'email', e.target.value)}
                     placeholder="Email"
                   />
                   <Input
                     value={contact.phone}
-                    onChange={(e) => updateContact(index, { phone: e.target.value })}
+                    onChange={(e) => updateAdditionalContact(index, 'phone', e.target.value)}
                     placeholder="Phone"
                   />
                 </div>
@@ -703,26 +598,26 @@ function BankTab({
       <div className="grid gap-6 sm:grid-cols-2">
         <Input
           label="Bank Name"
-          value={data.bankName}
-          onChange={(e) => onChange({ bankName: e.target.value })}
+          value={data.bank_name}
+          onChange={(e) => onChange({ bank_name: e.target.value })}
           placeholder="State Bank of India"
         />
         <Input
           label="Account Holder Name"
-          value={data.accountHolder}
-          onChange={(e) => onChange({ accountHolder: e.target.value })}
+          value={data.bank_account_holder}
+          onChange={(e) => onChange({ bank_account_holder: e.target.value })}
           placeholder="Golden Fields Flour Mill"
         />
         <Input
           label="Account Number"
-          value={data.accountNumber}
-          onChange={(e) => onChange({ accountNumber: e.target.value })}
+          value={data.bank_account_number}
+          onChange={(e) => onChange({ bank_account_number: e.target.value })}
           placeholder="XXXXXXXXXX1234"
         />
         <Input
           label="IFSC Code"
-          value={data.ifscCode}
-          onChange={(e) => onChange({ ifscCode: e.target.value })}
+          value={data.bank_ifsc}
+          onChange={(e) => onChange({ bank_ifsc: e.target.value })}
           placeholder="SBIN0001234"
         />
       </div>
@@ -731,8 +626,8 @@ function BankTab({
           label="Credit Limit (₹)"
           type="number"
           min={0}
-          value={String(data.creditLimit)}
-          onChange={(e) => onChange({ creditLimit: parseFloat(e.target.value) || 0 })}
+          value={String(data.credit_limit)}
+          onChange={(e) => onChange({ credit_limit: parseFloat(e.target.value) || 0 })}
           className="max-w-xs"
         />
       </div>
@@ -743,8 +638,9 @@ function BankTab({
 function OrdersTab({ data }: { data: SupplierData }) {
   const [currentPage, setCurrentPage] = useState(1);
   const pageSize = 5;
-  const totalPages = Math.ceil(data.orders.length / pageSize);
-  const paged = data.orders.slice((currentPage - 1) * pageSize, currentPage * pageSize);
+  const orders = data.orders ?? [];
+  const totalPages = Math.ceil(orders.length / pageSize);
+  const paged = orders.slice((currentPage - 1) * pageSize, currentPage * pageSize);
 
   return (
     <div className="space-y-6">
@@ -765,52 +661,40 @@ function OrdersTab({ data }: { data: SupplierData }) {
           <thead>
             <tr className="bg-muted/50">
               <th className="px-3 py-2 text-left text-xs font-medium text-muted-foreground">Order ID</th>
-              <th className="px-3 py-2 text-left text-xs font-medium text-muted-foreground">Store</th>
               <th className="px-3 py-2 text-left text-xs font-medium text-muted-foreground">Status</th>
-              <th className="px-3 py-2 text-right text-xs font-medium text-muted-foreground">Items</th>
               <th className="px-3 py-2 text-right text-xs font-medium text-muted-foreground">Total</th>
               <th className="px-3 py-2 text-left text-xs font-medium text-muted-foreground">Date</th>
               <th className="px-3 py-2 text-left text-xs font-medium text-muted-foreground">Expected</th>
-              <th className="px-3 py-2 text-left text-xs font-medium text-muted-foreground">Delivered</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-border">
             {paged.map((order) => (
               <tr key={order.id} className="hover:bg-muted/30">
                 <td className="whitespace-nowrap px-3 py-2 font-medium text-foreground">
-                  {order.orderId}
-                </td>
-                <td className="whitespace-nowrap px-3 py-2 text-muted-foreground">
-                  {order.store}
+                  {order.order_number}
                 </td>
                 <td className="whitespace-nowrap px-3 py-2">
                   <span className={cn(
                     'inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium',
-                    orderStatusColors[order.status],
+                    orderStatusColors[order.status] ?? 'bg-gray-100 text-gray-700',
                   )}>
                     {order.status.charAt(0).toUpperCase() + order.status.slice(1)}
                   </span>
                 </td>
-                <td className="whitespace-nowrap px-3 py-2 text-right text-foreground">
-                  {order.items}
-                </td>
                 <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums text-foreground">
-                  ₹{order.total.toLocaleString('en-IN')}
+                  ₹{(order.total_amount ?? 0).toLocaleString('en-IN')}
                 </td>
                 <td className="whitespace-nowrap px-3 py-2 text-muted-foreground">
-                  {order.date}
+                  {order.order_date}
                 </td>
                 <td className="whitespace-nowrap px-3 py-2 text-muted-foreground">
-                  {order.expectedDate}
-                </td>
-                <td className="whitespace-nowrap px-3 py-2 text-muted-foreground">
-                  {order.deliveredDate || '—'}
+                  {order.expected_delivery ?? '—'}
                 </td>
               </tr>
             ))}
-            {data.orders.length === 0 && (
+            {orders.length === 0 && (
               <tr>
-                <td colSpan={8} className="py-8 text-center text-muted-foreground">
+                <td colSpan={5} className="py-8 text-center text-muted-foreground">
                   No purchase orders yet.
                 </td>
               </tr>
@@ -821,7 +705,7 @@ function OrdersTab({ data }: { data: SupplierData }) {
 
       {totalPages > 1 && (
         <div className="flex items-center justify-between text-sm text-muted-foreground">
-          <p>Showing {(currentPage - 1) * pageSize + 1}-{Math.min(currentPage * pageSize, data.orders.length)} of {data.orders.length} orders</p>
+          <p>Showing {(currentPage - 1) * pageSize + 1}-{Math.min(currentPage * pageSize, orders.length)} of {orders.length} orders</p>
           <div className="flex items-center gap-2">
             <button
               onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
@@ -859,8 +743,8 @@ function OrdersTab({ data }: { data: SupplierData }) {
 }
 
 function PaymentsTab({ data }: { data: SupplierData }) {
-  const creditUsed = data.outstandingBalance;
-  const creditLimit = data.creditLimit;
+  const creditUsed = data.outstanding_balance ?? 0;
+  const creditLimit = data.credit_limit ?? 0;
   const creditPercent = creditLimit > 0 ? Math.min((creditUsed / creditLimit) * 100, 100) : 0;
   const isOverLimit = creditUsed > creditLimit;
 
@@ -873,18 +757,18 @@ function PaymentsTab({ data }: { data: SupplierData }) {
             'mt-2 text-3xl font-bold tabular-nums',
             isOverLimit ? 'text-red-600 dark:text-red-400' : 'text-amber-600 dark:text-amber-400',
           )}>
-            ₹{data.outstandingBalance.toLocaleString('en-IN')}
+            ₹{(data.outstanding_balance ?? 0).toLocaleString('en-IN')}
           </p>
         </div>
         <div className="rounded-xl border bg-card p-6">
           <p className="text-sm text-muted-foreground">Total Purchases</p>
           <p className="mt-2 text-3xl font-bold tabular-nums text-foreground">
-            ₹{data.totalPurchases.toLocaleString('en-IN')}
+            ₹{(data.total_purchases ?? 0).toLocaleString('en-IN')}
           </p>
         </div>
         <div className="rounded-xl border bg-card p-6">
           <p className="text-sm text-muted-foreground">Avg. Lead Time</p>
-          <p className="mt-2 text-3xl font-bold text-foreground">{data.avgLeadTime}</p>
+          <p className="mt-2 text-3xl font-bold text-foreground">{data.avg_lead_time_days ?? 0} days</p>
         </div>
       </div>
 
@@ -892,7 +776,7 @@ function PaymentsTab({ data }: { data: SupplierData }) {
         <div className="mb-2 flex items-center justify-between">
           <p className="text-sm font-medium text-foreground">Credit Limit Usage</p>
           <p className="text-sm text-muted-foreground">
-            ₹{data.outstandingBalance.toLocaleString('en-IN')} / ₹{data.creditLimit.toLocaleString('en-IN')}
+            ₹{(data.outstanding_balance ?? 0).toLocaleString('en-IN')} / ₹{(data.credit_limit ?? 0).toLocaleString('en-IN')}
           </p>
         </div>
         <div className="h-3 w-full overflow-hidden rounded-full bg-muted">
@@ -916,50 +800,18 @@ function PaymentsTab({ data }: { data: SupplierData }) {
         <div className="grid gap-6 sm:grid-cols-3">
           <div>
             <p className="text-xs text-muted-foreground">Last Order Date</p>
-            <p className="mt-1 text-sm font-medium text-foreground">{data.lastOrderDate}</p>
+            <p className="mt-1 text-sm font-medium text-foreground">{data.last_order_date || '—'}</p>
           </div>
           <div>
             <p className="text-xs text-muted-foreground">Avg. Lead Time</p>
-            <p className="mt-1 text-sm font-medium text-foreground">{data.avgLeadTime}</p>
+            <p className="mt-1 text-sm font-medium text-foreground">{data.avg_lead_time_days ?? 0} days</p>
           </div>
           <div>
             <p className="text-xs text-muted-foreground">Total Orders</p>
-            <p className="mt-1 text-sm font-medium text-foreground">{data.orders.length}</p>
+            <p className="mt-1 text-sm font-medium text-foreground">{(data.orders ?? []).length}</p>
           </div>
         </div>
       </div>
-
-      {data.payments.length > 0 && (
-        <div className="rounded-xl border bg-card p-6">
-          <h3 className="mb-4 text-sm font-semibold text-foreground">Recent Activity</h3>
-          <div className="divide-y divide-border">
-            {data.payments.map((pmt) => (
-              <div key={pmt.id} className="flex items-center justify-between py-3">
-                <div className="flex items-center gap-3">
-                  <div className={cn(
-                    'flex h-8 w-8 items-center justify-center rounded-full',
-                    pmt.type === 'payment'
-                      ? 'bg-green-100 text-green-600 dark:bg-green-900/30 dark:text-green-400'
-                      : 'bg-red-100 text-red-600 dark:bg-red-900/30 dark:text-red-400',
-                  )}>
-                    {pmt.type === 'payment' ? '↓' : '↑'}
-                  </div>
-                  <div>
-                    <p className="text-sm text-foreground">{pmt.description}</p>
-                    <p className="text-xs text-muted-foreground">{pmt.date}</p>
-                  </div>
-                </div>
-                <span className={cn(
-                  'text-sm font-medium tabular-nums',
-                  pmt.type === 'payment' ? 'text-green-600 dark:text-green-400' : 'text-red-600 dark:text-red-400',
-                )}>
-                  {pmt.type === 'payment' ? '' : '+'}₹{Math.abs(pmt.amount).toLocaleString('en-IN')}
-                </span>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
     </div>
   );
 }
@@ -973,11 +825,16 @@ function EditSupplierForm({ id }: { id: string }) {
   const { showToast } = useToast();
 
   useEffect(() => {
-    const timer = setTimeout(() => {
-      setData(mockSuppliers[id] || null);
-      setLoading(false);
-    }, 800);
-    return () => clearTimeout(timer);
+    let cancelled = false;
+    async function load() {
+      const supplier = await fetchSupplier(id);
+      if (!cancelled) {
+        setData(supplier);
+        setLoading(false);
+      }
+    }
+    load();
+    return () => { cancelled = true; };
   }, [id]);
 
   const updateField = useCallback((updates: Partial<SupplierData>) => {
@@ -997,14 +854,41 @@ function EditSupplierForm({ id }: { id: string }) {
     return Object.keys(errs).length === 0;
   }, [data]);
 
-  const handleSave = useCallback(() => {
-    if (!validate()) return;
+  const handleSave = useCallback(async () => {
+    if (!validate() || !data) return;
     setSaving(true);
-    setTimeout(() => {
-      setSaving(false);
+    try {
+      await updateSupplier(data.id, {
+        name: data.name,
+        category: data.category,
+        gst_number: data.gst_number || null,
+        pan_number: data.pan_number || null,
+        payment_terms: data.payment_terms || null,
+        website: data.website || null,
+        tags: data.tags,
+        notes: data.notes || null,
+        is_active: data.is_active,
+        rating: data.rating,
+        street: data.street || null,
+        city: data.city || null,
+        state: data.state || null,
+        zip: data.zip || null,
+        country: data.country || null,
+        latitude: data.latitude ? parseFloat(data.latitude) : null,
+        longitude: data.longitude ? parseFloat(data.longitude) : null,
+        bank_name: data.bank_name || null,
+        bank_account_holder: data.bank_account_holder || null,
+        bank_account_number: data.bank_account_number || null,
+        bank_ifsc: data.bank_ifsc || null,
+        credit_limit: data.credit_limit,
+      });
       showToast('success', 'Supplier saved successfully!');
-    }, 1000);
-  }, [validate, showToast]);
+    } catch (err) {
+      showToast('error', `Failed to save: ${err instanceof Error ? err.message : 'Unknown error'}`);
+    } finally {
+      setSaving(false);
+    }
+  }, [data, validate, showToast]);
 
   if (loading) return <Skeleton />;
   if (!data) return null;

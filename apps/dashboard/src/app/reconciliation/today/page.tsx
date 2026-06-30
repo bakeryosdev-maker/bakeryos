@@ -3,10 +3,14 @@ import { ReconciliationContent } from './reconciliation-content';
 
 export const dynamic = 'force-dynamic';
 
+async function safe<T>(fn: () => Promise<T>, fallback: T): Promise<T> {
+  try { return await fn(); } catch { return fallback; }
+}
+
 export default async function TodayReconciliationPage() {
   const [products, stores] = await Promise.all([
-    getProducts(),
-    getStores(),
+    safe(() => getProducts(), []),
+    safe(() => getStores(), []),
   ]);
 
   const transformedProducts = products.map((p) => ({

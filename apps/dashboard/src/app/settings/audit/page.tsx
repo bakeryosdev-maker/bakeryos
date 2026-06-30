@@ -8,6 +8,9 @@ import {
 import { cn } from '@bakeryos/ui';
 import Link from 'next/link';
 import { useToast } from '@/components/ui/toast';
+import { createClient } from '@/lib/supabase/client';
+
+const ORG_ID = 'e78d52bb-7fe8-4a1d-be34-d4a11cc3428f';
 
 type AuditAction = 'Created' | 'Updated' | 'Deleted' | 'Logged In';
 type EntityType = 'User' | 'Store' | 'Product' | 'Order' | 'Role' | 'Inventory';
@@ -27,40 +30,12 @@ interface AuditEntry {
 const actions: AuditAction[] = ['Created', 'Updated', 'Deleted', 'Logged In'];
 const entityTypes: EntityType[] = ['User', 'Store', 'Product', 'Order', 'Role', 'Inventory'];
 
-const actionBadgeColors: Record<AuditAction, string> = {
+const actionBadgeColors: Record<string, string> = {
   Created: 'bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400',
   Updated: 'bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-400',
   Deleted: 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400',
   'Logged In': 'bg-purple-100 text-purple-700 dark:bg-purple-900/30 dark:text-purple-400',
 };
-
-const auditEntries: AuditEntry[] = [
-  { id: '1', timestamp: '2026-06-21 09:15:32', user: 'Alice Johnson', action: 'Created', entityType: 'Product', entityId: 'PRD-042', description: 'Created new product "Sourdough Loaf"', ipAddress: '192.168.1.42', metadata: { productName: 'Sourdough Loaf', category: 'Bread', price: 6.99, store: 'Downtown Bakery' } },
-  { id: '2', timestamp: '2026-06-21 09:10:15', user: 'Bob Martinez', action: 'Updated', entityType: 'Store', entityId: 'STR-003', description: 'Updated store hours for Westside Warehouse', ipAddress: '10.0.0.22', metadata: { store: 'Westside Warehouse', changes: { hours: '6:00 AM - 8:00 PM' } } },
-  { id: '3', timestamp: '2026-06-21 08:55:00', user: 'Carol Chen', action: 'Logged In', entityType: 'User', entityId: 'USR-005', description: 'User logged in from new device', ipAddress: '203.0.113.45', metadata: { device: 'iPhone 15 Pro', browser: 'Safari 18', location: 'New York, NY' } },
-  { id: '4', timestamp: '2026-06-21 08:30:44', user: 'David Kim', action: 'Deleted', entityType: 'Inventory', entityId: 'INV-089', description: 'Removed expired inventory batch', ipAddress: '192.168.1.15', metadata: { product: 'Whole Milk', batch: 'B-2026-011', quantity: 12, reason: 'Expired' } },
-  { id: '5', timestamp: '2026-06-21 08:00:00', user: 'Henry Patel', action: 'Created', entityType: 'Role', entityId: 'ROL-007', description: 'Created new role "Store Manager"', ipAddress: '192.168.1.100', metadata: { roleName: 'Store Manager', permissions: ['inventory.view', 'inventory.edit', 'orders.view'] } },
-  { id: '6', timestamp: '2026-06-20 23:45:12', user: 'Eva Torres', action: 'Updated', entityType: 'Order', entityId: 'ORD-1154', description: 'Updated order status to Shipped', ipAddress: '10.0.0.8', metadata: { orderId: 'ORD-1154', from: 'Processing', to: 'Shipped', carrier: 'FedEx' } },
-  { id: '7', timestamp: '2026-06-20 22:30:00', user: 'Alice Johnson', action: 'Deleted', entityType: 'Product', entityId: 'PRD-038', description: 'Deleted discontinued product "Rye Bread"', ipAddress: '192.168.1.42', metadata: { productName: 'Rye Bread', reason: 'Discontinued' } },
-  { id: '8', timestamp: '2026-06-20 21:15:33', user: 'Frank Wilson', action: 'Logged In', entityType: 'User', entityId: 'USR-012', description: 'User logged in after password reset', ipAddress: '198.51.100.67', metadata: { method: 'Password Reset', resetBy: 'Admin' } },
-  { id: '9', timestamp: '2026-06-20 20:00:00', user: 'Grace Lee', action: 'Created', entityType: 'Store', entityId: 'STR-008', description: 'Created new store "Airport Kiosk"', ipAddress: '192.168.1.200', metadata: { storeName: 'Airport Kiosk', location: 'Terminal 3', manager: 'Grace Lee' } },
-  { id: '10', timestamp: '2026-06-20 18:45:22', user: 'Bob Martinez', action: 'Updated', entityType: 'User', entityId: 'USR-015', description: 'Updated user permissions for Sarah Connor', ipAddress: '10.0.0.22', metadata: { targetUser: 'Sarah Connor', role: 'Staff', stores: ['Central Cafe'] } },
-  { id: '11', timestamp: '2026-06-20 17:30:00', user: 'Carol Chen', action: 'Deleted', entityType: 'Order', entityId: 'ORD-1123', description: 'Cancelled and deleted order', ipAddress: '203.0.113.45', metadata: { orderId: 'ORD-1123', total: 45.99, reason: 'Customer request' } },
-  { id: '12', timestamp: '2026-06-20 16:15:45', user: 'David Kim', action: 'Created', entityType: 'Inventory', entityId: 'INV-102', description: 'Added new inventory batch for Flour', ipAddress: '192.168.1.15', metadata: { product: 'All-Purpose Flour', batch: 'B-2026-050', quantity: 500, unit: 'kg', cost: 38 } },
-  { id: '13', timestamp: '2026-06-20 15:00:00', user: 'Henry Patel', action: 'Updated', entityType: 'Role', entityId: 'ROL-003', description: 'Modified Manager role permissions', ipAddress: '192.168.1.100', metadata: { role: 'Manager', added: ['reports.view'], removed: ['settings.edit'] } },
-  { id: '14', timestamp: '2026-06-20 14:20:10', user: 'Eva Torres', action: 'Logged In', entityType: 'User', entityId: 'USR-008', description: 'User logged in from mobile device', ipAddress: '67.89.12.34', metadata: { device: 'Samsung Galaxy S24', browser: 'Chrome Mobile' } },
-  { id: '15', timestamp: '2026-06-20 13:00:00', user: 'Alice Johnson', action: 'Created', entityType: 'Order', entityId: 'ORD-1160', description: 'Created new order for wholesale customer', ipAddress: '192.168.1.42', metadata: { customer: 'NYC Bakeries Inc', items: 24, total: 589.76 } },
-  { id: '16', timestamp: '2026-06-20 11:45:30', user: 'Frank Wilson', action: 'Updated', entityType: 'Product', entityId: 'PRD-015', description: 'Updated product price for Croissant', ipAddress: '198.51.100.67', metadata: { product: 'Croissant', oldPrice: 3.50, newPrice: 3.75 } },
-  { id: '17', timestamp: '2026-06-20 10:30:00', user: 'Grace Lee', action: 'Deleted', entityType: 'Store', entityId: 'STR-002', description: 'Removed closed store location', ipAddress: '192.168.1.200', metadata: { store: 'Times Square Kiosk', closedDate: '2026-06-19' } },
-  { id: '18', timestamp: '2026-06-20 09:00:00', user: 'Bob Martinez', action: 'Created', entityType: 'User', entityId: 'USR-020', description: 'Created new user account for John Doe', ipAddress: '10.0.0.22', metadata: { userName: 'John Doe', role: 'Staff', store: 'East Side Bakery' } },
-  { id: '19', timestamp: '2026-06-20 08:15:00', user: 'Carol Chen', action: 'Updated', entityType: 'Inventory', entityId: 'INV-055', description: 'Adjusted inventory count for Sugar', ipAddress: '203.0.113.45', metadata: { product: 'Cane Sugar', before: 450, after: 420, reason: 'Physical count variance' } },
-  { id: '20', timestamp: '2026-06-20 07:00:00', user: 'David Kim', action: 'Logged In', entityType: 'User', entityId: 'USR-004', description: 'User logged in from office workstation', ipAddress: '192.168.1.15', metadata: { device: 'iMac 27"', browser: 'Chrome 125' } },
-  { id: '21', timestamp: '2026-06-19 22:00:00', user: 'Henry Patel', action: 'Updated', entityType: 'Order', entityId: 'ORD-1140', description: 'Updated shipping address for order', ipAddress: '192.168.1.100', metadata: { orderId: 'ORD-1140', oldAddress: '123 Main St', newAddress: '456 Oak Ave' } },
-  { id: '22', timestamp: '2026-06-19 20:30:00', user: 'Eva Torres', action: 'Created', entityType: 'Product', entityId: 'PRD-043', description: 'Created new product "Chocolate Muffin"', ipAddress: '10.0.0.8', metadata: { productName: 'Chocolate Muffin', category: 'Pastry', price: 4.50 } },
-  { id: '23', timestamp: '2026-06-19 18:00:00', user: 'Alice Johnson', action: 'Deleted', entityType: 'User', entityId: 'USR-018', description: 'Deactivated user account', ipAddress: '192.168.1.42', metadata: { user: 'Jane Smith', reason: 'Resigned', deactivatedBy: 'Alice Johnson' } },
-  { id: '24', timestamp: '2026-06-19 16:00:00', user: 'Frank Wilson', action: 'Updated', entityType: 'Store', entityId: 'STR-001', description: 'Updated contact information for Downtown Bakery', ipAddress: '198.51.100.67', metadata: { store: 'Downtown Bakery', changes: { phone: '+1 (212) 555-9999', email: 'downtown@bakeryos.com' } } },
-  { id: '25', timestamp: '2026-06-19 14:00:00', user: 'Grace Lee', action: 'Logged In', entityType: 'User', entityId: 'USR-011', description: 'First login after account activation', ipAddress: '172.16.0.50', metadata: { firstLogin: true, accountAge: '2 days' } },
-];
 
 const PAGE_SIZE = 20;
 
@@ -93,6 +68,7 @@ function SkeletonAudit() {
 function AuditContent() {
   const [loaded, setLoaded] = useState(false);
   const { showToast } = useToast();
+  const [auditEntries, setAuditEntries] = useState<AuditEntry[]>([]);
   const [actionFilter, setActionFilter] = useState<string>('All');
   const [entityFilter, setEntityFilter] = useState<string>('All');
   const [searchQuery, setSearchQuery] = useState('');
@@ -102,17 +78,44 @@ function AuditContent() {
   const [dateFilter, setDateFilter] = useState('');
 
   useEffect(() => {
-    const timer = setTimeout(() => setLoaded(true), 800);
-    return () => clearTimeout(timer);
-  }, []);
+    async function load() {
+      try {
+        const supabase = createClient();
+        const { data } = await supabase
+          .from('audit_logs')
+          .select('*')
+          .eq('organization_id', ORG_ID)
+          .order('created_at', { ascending: false });
+        if (data) {
+          setAuditEntries(data.map((e) => ({
+            id: e.id,
+            timestamp: e.created_at,
+            user: e.description || 'System',
+            action: (e.action as AuditAction) || 'Updated',
+            entityType: (e.entity_type as EntityType) || 'User',
+            entityId: e.entity_id || '',
+            description: e.description || '',
+            ipAddress: e.ip_address || '',
+            metadata: (e.metadata as Record<string, unknown>) || {},
+          })));
+        }
+      } catch {
+        showToast('error', 'Failed to load audit logs');
+      } finally {
+        setLoaded(true);
+      }
+    }
+    load();
+  }, [showToast]);
 
-  const today = '2026-06-21';
+  const today = new Date().toISOString().split('T')[0];
   const todayEntries = auditEntries.filter((e) => e.timestamp.startsWith(today));
   const uniqueUsers = new Set(auditEntries.map((e) => e.user)).size;
 
   const filtered = auditEntries.filter((e) => {
     if (actionFilter !== 'All' && e.action !== actionFilter) return false;
     if (entityFilter !== 'All' && e.entityType !== entityFilter) return false;
+    if (dateFilter && !e.timestamp.startsWith(dateFilter)) return false;
     if (searchQuery) {
       const q = searchQuery.toLowerCase();
       return (
@@ -278,7 +281,7 @@ function AuditContent() {
                     </td>
                     <td className="whitespace-nowrap px-4 py-3 font-medium text-foreground">{entry.user}</td>
                     <td className="px-4 py-3">
-                      <span className={cn('inline-flex rounded-full px-2.5 py-0.5 text-xs font-medium', actionBadgeColors[entry.action])}>
+                      <span className={cn('inline-flex rounded-full px-2.5 py-0.5 text-xs font-medium', actionBadgeColors[entry.action] || actionBadgeColors.Updated)}>
                         {entry.action}
                       </span>
                     </td>

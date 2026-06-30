@@ -1,11 +1,43 @@
-export type Json =
-  | string
-  | number
-  | boolean
-  | null
-  | { [key: string]: Json | undefined }
-  | Json[];
+// Re-export all types from the shared types package
+export type {
+  User,
+  UserRole,
+  Session,
+  Permissions,
+  Product,
+  ProductCategory,
+  Order,
+  OrderItem,
+  OrderStatus,
+  Customer,
+  CustomerAddress,
+  Employee,
+  EmployeeRole,
+  EmployeeShift as Shift,
+  Store,
+  StoreHours,
+  Supplier,
+  SupplierOrder,
+  Recipe,
+  RecipeIngredient,
+  RecipeStep,
+  Metric,
+  Report,
+  Dashboard,
+  Json,
+  Brand,
+  DeepPartial,
+  ID,
+  Timestamp,
+} from '@bakeryos/types';
 
-export type Database = Record<string, never>;
+// Local web-specific types
+export type PageProps<T = never> = {
+  params: T;
+  searchParams?: Record<string, string | string[] | undefined>;
+};
 
-export type UserRole = 'admin' | 'manager' | 'staff';
+export type LayoutProps<T = never> = {
+  children: React.ReactNode;
+  params: T;
+};

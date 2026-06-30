@@ -4,6 +4,8 @@ import { useState, useEffect } from 'react';
 import { AlertTriangle, CheckCircle, IndianRupee, HelpCircle, ChevronLeft } from 'lucide-react';
 import { cn } from '@bakeryos/ui';
 import { useToast } from '@/components/ui/toast';
+import { createClient } from '@/lib/supabase/client';
+import { markRootCauseResolved } from '@/lib/supabase/actions';
 
 interface AnalysisEntry {
   id: string;
@@ -18,81 +20,6 @@ interface AnalysisEntry {
   actionTaken: string;
   owner: string;
 }
-
-const mockAnalysis: AnalysisEntry[] = [
-  {
-    id: '1', date: '2026-06-21', store: 'Downtown Bakery', category: 'Stock Variance',
-    issue: 'Sourdough shortage due to over-baking',
-    rootCause: 'Over-baking led to excess waste, reducing available stock',
-    impact: 450, status: 'Resolved',
-    description: 'Baker over-produced sourdough loaves during morning shift, resulting in 5 extra loaves that went stale. The over-baking was caused by a miscommunication about the daily order quantity.',
-    actionTaken: 'Reviewed production schedule with baking team. Implemented daily pre-shift briefing.',
-    owner: 'Alice Johnson',
-  },
-  {
-    id: '2', date: '2026-06-21', store: 'Mall Kiosk', category: 'Cash Variance',
-    issue: 'Cash register short by ₹200',
-    rootCause: 'Incorrect change given to customer during peak hours',
-    impact: 200, status: 'Open',
-    description: 'End-of-day reconciliation showed a ₹200 shortage. CCTV review is pending but the most likely cause is incorrect change given during the lunch rush.',
-    actionTaken: 'Pending - awaiting CCTV footage review',
-    owner: 'Bob Martinez',
-  },
-  {
-    id: '3', date: '2026-06-20', store: 'Downtown Bakery', category: 'Waste',
-    issue: 'Bread wasted due to power outage',
-    rootCause: '2-hour power outage stopped proofer, ruining dough batch',
-    impact: 600, status: 'Resolved',
-    description: 'A scheduled power maintenance by the city caused a 2-hour outage. The proofer stopped mid-cycle, ruining a full batch of bread dough worth ₹600.',
-    actionTaken: 'Lodged complaint with power department. Installed UPS backup for proofer.',
-    owner: 'Carol Chen',
-  },
-  {
-    id: '4', date: '2026-06-20', store: 'Broadway Cafe', category: 'Stock Variance',
-    issue: 'Croissant inventory mismatch',
-    rootCause: 'Delivery short-counted by 8 units',
-    impact: 320, status: 'Open',
-    description: 'Morning delivery of frozen croissants was 8 units short of the invoice. The receiving staff did not verify the count at the time of delivery.',
-    actionTaken: 'Contacted supplier for credit note. Retraining staff on receiving procedures.',
-    owner: 'David Kim',
-  },
-  {
-    id: '5', date: '2026-06-19', store: 'Mall Kiosk', category: 'Theft',
-    issue: 'Suspected theft of packaged cookies',
-    rootCause: 'Unsecured display near exit allowed walk-out',
-    impact: 250, status: 'Open',
-    description: 'Three packets of premium cookies (₹250 total) are unaccounted for. The display rack is located near the exit and staff were busy during the rush.',
-    actionTaken: 'Relocating display away from exit. Security camera alignment being adjusted.',
-    owner: 'Eva Torres',
-  },
-  {
-    id: '6', date: '2026-06-19', store: 'Downtown Bakery', category: 'Damage',
-    issue: 'Display case cracked during cleaning',
-    rootCause: 'Improper cleaning technique using harsh tools',
-    impact: 150, status: 'Resolved',
-    description: 'A staff member used a metal scraper on the glass display case, causing a hairline crack. The case needs replacement.',
-    actionTaken: 'Cleaning staff retrained on proper tools. Replacement case ordered.',
-    owner: 'Frank Wilson',
-  },
-  {
-    id: '7', date: '2026-06-18', store: 'Broadway Cafe', category: 'System Error',
-    issue: 'POS not syncing sales data',
-    rootCause: 'Network connectivity issue during afternoon shift',
-    impact: 980, status: 'Resolved',
-    description: 'The POS terminal lost network connectivity for 45 minutes, causing 12 transactions to not sync to the backend. Sales had to be manually entered.',
-    actionTaken: 'IT team resolved network issue. All transactions reconciled manually.',
-    owner: 'Grace Lee',
-  },
-  {
-    id: '8', date: '2026-06-17', store: 'Mall Kiosk', category: 'Other',
-    issue: 'Expired ingredients used in production',
-    rootCause: 'Staff failed to rotate stock properly (FIFO violation)',
-    impact: 500, status: 'Open',
-    description: 'A batch of muffins was made with expired buttermilk, resulting in quality complaints. All muffins had to be discarded.',
-    actionTaken: 'FIFO training scheduled for all production staff. Implementing date-label audits.',
-    owner: 'Henry Brown',
-  },
-];
 
 const categories = [
   'All', 'Stock Variance', 'Cash Variance', 'Waste', 'Theft', 'Damage', 'System Error', 'Other',
@@ -128,16 +55,45 @@ function Skeleton() {
 
 function AnalysisContent() {
   const [loading, setLoading] = useState(true);
-  const [entries] = useState<AnalysisEntry[]>(mockAnalysis);
+  const [entries, setEntries] = useState<AnalysisEntry[]>([]);
   const [categoryFilter, setCategoryFilter] = useState('All');
   const [statusFilter, setStatusFilter] = useState('All');
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const { showToast } = useToast();
 
   useEffect(() => {
-    const timer = setTimeout(() => setLoading(false), 700);
-    return () => clearTimeout(timer);
-  }, []);
+    async function load() {
+      try {
+        const supabase = createClient();
+        const { data: analyses } = await supabase
+          .from('root_cause_analyses')
+          .select('*, daily_reconciliation!inner(store_id, reconciliation_date, stores(name))');
+        if (analyses) {
+          setEntries(analyses.map((a) => {
+            const rec = a.daily_reconciliation as unknown as { store_id: string; reconciliation_date: string; stores?: { name: string } };
+            return {
+              id: a.id,
+              date: rec?.reconciliation_date || '',
+              store: (rec?.stores as { name: string })?.name || 'Unknown',
+              category: a.category || '',
+              issue: a.issue_description || '',
+              rootCause: a.root_cause || '',
+              impact: a.impact_amount || 0,
+              status: (a.status === 'Resolved' ? 'Resolved' : 'Open') as 'Open' | 'Resolved',
+              description: a.root_cause || '',
+              actionTaken: a.action_taken || '',
+              owner: a.action_owner || '',
+            };
+          }));
+        }
+      } catch {
+        showToast('error', 'Failed to load analysis data');
+      } finally {
+        setLoading(false);
+      }
+    }
+    load();
+  }, [showToast]);
 
   const filtered = entries.filter((e) => {
     if (categoryFilter !== 'All' && e.category !== categoryFilter) return false;
@@ -150,8 +106,14 @@ function AnalysisContent() {
   const resolvedIssues = entries.filter((e) => e.status === 'Resolved').length;
   const totalImpact = entries.reduce((s, e) => s + e.impact, 0);
 
-  const handleResolve = (entry: AnalysisEntry) => {
-    showToast('success', `${entry.issue} marked as resolved.`);
+  const handleResolve = async (entry: AnalysisEntry) => {
+    try {
+      await markRootCauseResolved(entry.id);
+      setEntries((prev) => prev.map((e) => e.id === entry.id ? { ...e, status: 'Resolved' as const } : e));
+      showToast('success', `${entry.issue} marked as resolved.`);
+    } catch {
+      showToast('error', 'Failed to resolve issue');
+    }
   };
 
   if (loading) return <Skeleton />;

@@ -23,6 +23,7 @@ import { cn } from '@bakeryos/ui';
 import { Tabs, TabList, Tab, TabPanel } from '@/components/ui/tabs';
 import { useToast } from '@/components/ui/toast';
 import type { AgentAnalysis } from '@/lib/ai/types';
+import { deleteInventoryItem, deleteInventoryMovement, deleteInventoryTransfer, deleteInventoryCount } from '@/lib/supabase/actions';
 
 interface InventoryItem {
   id: string;
@@ -124,7 +125,6 @@ const countStatusColors: Record<string, string> = {
   'Pending Review': 'bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-400',
 };
 
-const categories = ['All', 'flour', 'dairy', 'dry', 'packaging'];
 const statuses = ['All', 'In Stock', 'Low Stock', 'Out of Stock', 'Expired'];
 const movementTypes = ['All', 'Received', 'Sold', 'Transferred', 'Adjusted', 'Wasted', 'Expired'];
 
@@ -202,22 +202,36 @@ function Pagination({ current, total, onPage }: { current: number; total: number
 function StockTab({ items, stores }: { items: InventoryItem[]; stores: string[] }) {
   const [search, setSearch] = useState('');
   const [storeFilter, setStoreFilter] = useState('All');
-  const [categoryFilter, setCategoryFilter] = useState('All');
   const [statusFilter, setStatusFilter] = useState('All');
   const [page, setPage] = useState(1);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
   const pageSize = 8;
+  const { showToast } = useToast();
 
   const filtered = items.filter((item) => {
     const q = search.toLowerCase();
     if (q && !item.product.toLowerCase().includes(q) && !item.sku.toLowerCase().includes(q) && !item.batch.toLowerCase().includes(q)) return false;
     if (storeFilter !== 'All' && item.store !== storeFilter) return false;
-    if (categoryFilter !== 'All' && item.category !== categoryFilter) return false;
     if (statusFilter !== 'All' && item.status !== statusFilter) return false;
     return true;
   });
 
   const totalPages = Math.ceil(filtered.length / pageSize);
   const paged = filtered.slice((page - 1) * pageSize, page * pageSize);
+
+  const handleDelete = async (id: string, productName: string) => {
+    if (!confirm(`Delete inventory item "${productName}"?`)) return;
+    setDeletingId(id);
+    try {
+      await deleteInventoryItem(id);
+      showToast('success', `${productName} has been deleted.`);
+      window.location.reload();
+    } catch {
+      showToast('error', 'Failed to delete item.');
+    } finally {
+      setDeletingId(null);
+    }
+  };
 
   return (
     <div className="space-y-4">
@@ -235,9 +249,6 @@ function StockTab({ items, stores }: { items: InventoryItem[]; stores: string[] 
         <select value={storeFilter} onChange={(e) => { setStoreFilter(e.target.value); setPage(1); }} className="h-10 rounded-lg border border-input bg-background px-3 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring">
           <option value="All">All Stores</option>
           {stores.map((s) => <option key={s} value={s}>{s}</option>)}
-        </select>
-        <select value={categoryFilter} onChange={(e) => { setCategoryFilter(e.target.value); setPage(1); }} className="h-10 rounded-lg border border-input bg-background px-3 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring">
-          {categories.map((c) => <option key={c} value={c}>{c.charAt(0).toUpperCase() + c.slice(1)}</option>)}
         </select>
         <select value={statusFilter} onChange={(e) => { setStatusFilter(e.target.value); setPage(1); }} className="h-10 rounded-lg border border-input bg-background px-3 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring">
           {statuses.map((s) => <option key={s} value={s}>{s}</option>)}
@@ -287,6 +298,14 @@ function StockTab({ items, stores }: { items: InventoryItem[]; stores: string[] 
                     <Link href="/inventory/transfer/new" className="rounded-lg px-2 py-1 text-xs font-medium text-primary transition-colors hover:bg-primary/10">Transfer</Link>
                     <Link href="/inventory/adjust" className="rounded-lg px-2 py-1 text-xs font-medium text-primary transition-colors hover:bg-primary/10">Adjust</Link>
                     <Link href="/inventory/waste" className="rounded-lg px-2 py-1 text-xs font-medium text-destructive transition-colors hover:bg-destructive/10">Waste</Link>
+                    <button
+                      type="button"
+                      disabled={deletingId === item.id}
+                      onClick={() => handleDelete(item.id, item.product)}
+                      className="rounded-lg px-2 py-1 text-xs font-medium text-destructive transition-colors hover:bg-destructive/10 disabled:opacity-50"
+                    >
+                      {deletingId === item.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Trash2 className="h-3.5 w-3.5" />}
+                    </button>
                   </div>
                 </td>
               </tr>
@@ -310,7 +329,9 @@ function MovementsTab({ movements }: { movements: Movement[] }) {
   const [dateTo, setDateTo] = useState('');
   const [typeFilter, setTypeFilter] = useState('All');
   const [page, setPage] = useState(1);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
   const pageSize = 5;
+  const { showToast } = useToast();
 
   const filtered = movements.filter((m) => {
     if (typeFilter !== 'All' && m.type !== typeFilter) return false;
@@ -321,6 +342,20 @@ function MovementsTab({ movements }: { movements: Movement[] }) {
 
   const totalPages = Math.ceil(filtered.length / pageSize);
   const paged = filtered.slice((page - 1) * pageSize, page * pageSize);
+
+  const handleDelete = async (id: string) => {
+    if (!confirm('Delete this movement?')) return;
+    setDeletingId(id);
+    try {
+      await deleteInventoryMovement(id);
+      showToast('success', 'Movement deleted.');
+      window.location.reload();
+    } catch {
+      showToast('error', 'Failed to delete movement.');
+    } finally {
+      setDeletingId(null);
+    }
+  };
 
   return (
     <div className="space-y-4">
@@ -350,6 +385,7 @@ function MovementsTab({ movements }: { movements: Movement[] }) {
               <th className="px-4 py-3 text-right text-xs font-medium uppercase tracking-wider text-muted-foreground">After</th>
               <th className="px-4 py-3 text-left text-xs font-medium uppercase tracking-wider text-muted-foreground">Reference</th>
               <th className="px-4 py-3 text-left text-xs font-medium uppercase tracking-wider text-muted-foreground">Reason</th>
+              <th className="px-4 py-3 text-right text-xs font-medium uppercase tracking-wider text-muted-foreground">Actions</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-border">
@@ -369,11 +405,21 @@ function MovementsTab({ movements }: { movements: Movement[] }) {
                 <td className="whitespace-nowrap px-4 py-3 text-right tabular-nums text-foreground">{m.after}</td>
                 <td className="whitespace-nowrap px-4 py-3 font-mono text-xs text-muted-foreground">{m.reference}</td>
                 <td className="whitespace-nowrap px-4 py-3 text-muted-foreground max-w-[200px] truncate">{m.reason}</td>
+                <td className="whitespace-nowrap px-4 py-3 text-right">
+                  <button
+                    type="button"
+                    disabled={deletingId === m.id}
+                    onClick={() => handleDelete(m.id)}
+                    className="rounded-lg px-2 py-1 text-xs font-medium text-destructive transition-colors hover:bg-destructive/10 disabled:opacity-50"
+                  >
+                    {deletingId === m.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Trash2 className="h-3.5 w-3.5" />}
+                  </button>
+                </td>
               </tr>
             ))}
             {filtered.length === 0 && (
               <tr>
-                <td colSpan={8} className="py-12 text-center text-muted-foreground">No movements found.</td>
+                <td colSpan={9} className="py-12 text-center text-muted-foreground">No movements found.</td>
               </tr>
             )}
           </tbody>
@@ -388,10 +434,26 @@ function MovementsTab({ movements }: { movements: Movement[] }) {
 function TransfersTab({ transfers }: { transfers: Transfer[] }) {
   const [expanded, setExpanded] = useState<string | null>(null);
   const [page, setPage] = useState(1);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
   const pageSize = 5;
+  const { showToast } = useToast();
 
   const totalPages = Math.ceil(transfers.length / pageSize);
   const paged = transfers.slice((page - 1) * pageSize, page * pageSize);
+
+  const handleDelete = async (id: string) => {
+    if (!confirm('Delete this transfer?')) return;
+    setDeletingId(id);
+    try {
+      await deleteInventoryTransfer(id);
+      showToast('success', 'Transfer deleted.');
+      window.location.reload();
+    } catch {
+      showToast('error', 'Failed to delete transfer.');
+    } finally {
+      setDeletingId(null);
+    }
+  };
 
   return (
     <div className="space-y-4">
@@ -415,6 +477,7 @@ function TransfersTab({ transfers }: { transfers: Transfer[] }) {
               <th className="px-4 py-3 text-right text-xs font-medium uppercase tracking-wider text-muted-foreground">Quantity</th>
               <th className="px-4 py-3 text-left text-xs font-medium uppercase tracking-wider text-muted-foreground">Status</th>
               <th className="px-4 py-3 text-left text-xs font-medium uppercase tracking-wider text-muted-foreground">Date</th>
+              <th className="px-4 py-3 text-right text-xs font-medium uppercase tracking-wider text-muted-foreground">Actions</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-border">
@@ -436,11 +499,21 @@ function TransfersTab({ transfers }: { transfers: Transfer[] }) {
                   </span>
                 </td>
                 <td className="whitespace-nowrap px-4 py-3 text-muted-foreground">{t.date}</td>
+                <td className="whitespace-nowrap px-4 py-3 text-right">
+                  <button
+                    type="button"
+                    disabled={deletingId === t.id}
+                    onClick={() => handleDelete(t.id)}
+                    className="rounded-lg px-2 py-1 text-xs font-medium text-destructive transition-colors hover:bg-destructive/10 disabled:opacity-50"
+                  >
+                    {deletingId === t.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Trash2 className="h-3.5 w-3.5" />}
+                  </button>
+                </td>
               </tr>
             ))}
             {expanded && (
               <tr>
-                <td colSpan={8} className="border-t border-border bg-muted/30 px-6 py-4">
+                <td colSpan={9} className="border-t border-border bg-muted/30 px-6 py-4">
                   {(() => {
                     const t = transfers.find((x) => x.id === expanded);
                     if (!t) return null;
@@ -488,6 +561,8 @@ function TransfersTab({ transfers }: { transfers: Transfer[] }) {
 function CountsTab({ counts: initialCounts }: { counts: StockCount[] }) {
   const [counts, setCounts] = useState(initialCounts);
   const [selectedCount, setSelectedCount] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const { showToast } = useToast();
 
   function handleNewCount() {
     const newCount: StockCount = {
@@ -502,6 +577,20 @@ function CountsTab({ counts: initialCounts }: { counts: StockCount[] }) {
     setCounts([newCount, ...counts]);
     setSelectedCount(newCount.id);
   }
+
+  const handleDelete = async (id: string) => {
+    if (!confirm('Delete this stock count?')) return;
+    setDeletingId(id);
+    try {
+      await deleteInventoryCount(id);
+      showToast('success', 'Stock count deleted.');
+      window.location.reload();
+    } catch {
+      showToast('error', 'Failed to delete stock count.');
+    } finally {
+      setDeletingId(null);
+    }
+  };
 
   return (
     <div className="space-y-4">
@@ -544,14 +633,24 @@ function CountsTab({ counts: initialCounts }: { counts: StockCount[] }) {
                 <td className="whitespace-nowrap px-4 py-3 text-muted-foreground">{c.verifiedBy}</td>
                 <td className="whitespace-nowrap px-4 py-3 text-right tabular-nums text-foreground">{c.varianceItems}</td>
                 <td className="whitespace-nowrap px-4 py-3 text-right">
-                  <button
-                    type="button"
-                    onClick={() => setSelectedCount(selectedCount === c.id ? null : c.id)}
-                    className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-primary transition-colors hover:bg-primary/10"
-                  >
-                    <Eye className="h-3.5 w-3.5" />
-                    {selectedCount === c.id ? 'Hide' : 'View'}
-                  </button>
+                  <div className="flex items-center justify-end gap-1">
+                    <button
+                      type="button"
+                      onClick={() => setSelectedCount(selectedCount === c.id ? null : c.id)}
+                      className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-primary transition-colors hover:bg-primary/10"
+                    >
+                      <Eye className="h-3.5 w-3.5" />
+                      {selectedCount === c.id ? 'Hide' : 'View'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={deletingId === c.id}
+                      onClick={() => handleDelete(c.id)}
+                      className="rounded-lg px-2 py-1 text-xs font-medium text-destructive transition-colors hover:bg-destructive/10 disabled:opacity-50"
+                    >
+                      {deletingId === c.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Trash2 className="h-3.5 w-3.5" />}
+                    </button>
+                  </div>
                 </td>
               </tr>
             ))}
@@ -610,7 +709,6 @@ export function InventoryContent({
 
   const runAiAnalysis = async () => {
     setAiOpen(true);
-    if (aiAnalysis) return;
     setAiLoading(true);
     setAiError(null);
     try {
@@ -647,6 +745,13 @@ export function InventoryContent({
           <StatCard icon={AlertTriangle} label="Low Stock Items" value={String(lowStockCount)} color="text-amber-600 dark:text-amber-400" />
           <StatCard icon={Calendar} label="Expiring Soon (30d)" value={String(expiringSoon)} color="text-red-600 dark:text-red-400" />
         </div>
+        <Link
+          href="/inventory/new"
+          className="ml-4 inline-flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground shadow-sm transition-colors hover:bg-primary/90"
+        >
+          <PlusCircle className="h-4 w-4" />
+          Add Inventory
+        </Link>
       </div>
 
       <Tabs defaultValue="stock">
@@ -664,7 +769,7 @@ export function InventoryContent({
             aria-label="Open AI inventory analysis"
           >
             <Brain className="h-4 w-4" />
-            AI Analysis
+            {aiAnalysis ? 'Re-analyze' : 'AI Analysis'}
           </button>
         </div>
 
@@ -684,14 +789,25 @@ export function InventoryContent({
                   <Brain className="h-5 w-5 text-primary" />
                   <h2 className="text-lg font-semibold text-foreground">AI Inventory Analysis</h2>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setAiOpen(false)}
-                  className="rounded-lg p-2 text-muted-foreground hover:bg-muted transition-colors"
-                  aria-label="Close AI analysis panel"
-                >
-                  <X className="h-5 w-5" />
-                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={runAiAnalysis}
+                    disabled={aiLoading}
+                    className="rounded-lg px-3 py-1.5 text-xs font-medium text-primary transition-colors hover:bg-primary/10 disabled:opacity-50"
+                  >
+                    {aiLoading ? 'Analyzing...' : 'Refresh'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAiOpen(false)}
+                    className="rounded-lg p-2 text-muted-foreground hover:bg-muted transition-colors"
+                    aria-label="Close AI analysis panel"
+                  >
+                    <X className="h-5 w-5" />
+                  </button>
+                </div>
+
               </div>
 
               <div className="flex-1 overflow-y-auto p-6">

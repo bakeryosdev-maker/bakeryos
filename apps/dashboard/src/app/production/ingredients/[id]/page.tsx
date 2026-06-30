@@ -8,6 +8,8 @@ import { cn } from '@bakeryos/ui';
 import { Input, Select, Textarea } from '@/components/ui/input';
 import { Toggle } from '@/components/ui/toggle';
 import { useToast } from '@/components/ui/toast';
+import { createClient } from '@/lib/supabase/client';
+import { updateIngredient } from '@/lib/supabase/production-actions';
 
 interface IngredientData {
   id: string;
@@ -15,11 +17,10 @@ interface IngredientData {
   sku: string;
   category: string;
   unit: string;
-  costPerUnit: string;
-  stockQuantity: string;
-  minimumStock: string;
-  description: string;
-  isActive: boolean;
+  cost_per_unit: number;
+  stock_quantity: number;
+  minimum_stock: number;
+  is_active: boolean;
 }
 
 const categoryOptions = [
@@ -36,45 +37,6 @@ const unitOptions = [
   { value: 'ml', label: 'ml' },
   { value: 'dozen', label: 'dozen' },
 ];
-
-const mockIngredients: Record<string, IngredientData> = {
-  '1': {
-    id: '1',
-    name: 'All-Purpose Flour',
-    sku: 'APF-001',
-    category: 'Raw Material',
-    unit: 'kg',
-    costPerUnit: '45',
-    stockQuantity: '250',
-    minimumStock: '50',
-    isActive: true,
-    description: '',
-  },
-  '2': {
-    id: '2',
-    name: 'Cane Sugar',
-    sku: 'SUG-001',
-    category: 'Raw Material',
-    unit: 'kg',
-    costPerUnit: '38',
-    stockQuantity: '180',
-    minimumStock: '30',
-    isActive: true,
-    description: '',
-  },
-  '3': {
-    id: '3',
-    name: 'Vanilla Extract',
-    sku: 'VNL-001',
-    category: 'Other',
-    unit: 'ml',
-    costPerUnit: '12',
-    stockQuantity: '500',
-    minimumStock: '100',
-    isActive: true,
-    description: '',
-  },
-};
 
 function Skeleton() {
   return (
@@ -101,11 +63,31 @@ function EditIngredientForm({ id }: { id: string }) {
   const { showToast } = useToast();
 
   useEffect(() => {
-    const timer = setTimeout(() => {
-      setData(mockIngredients[id] || null);
+    const supabase = createClient();
+    async function fetchIngredient() {
+      const { data: ing, error } = await supabase
+        .from('ingredients')
+        .select('id, name, sku, category, unit, cost_per_unit, stock_quantity, minimum_stock, is_active')
+        .eq('id', id)
+        .is('deleted_at', null)
+        .maybeSingle();
+
+      if (!error && ing) {
+        setData({
+          id: ing.id as string,
+          name: ing.name as string,
+          sku: (ing.sku as string) ?? '',
+          category: (ing.category as string) ?? '',
+          unit: ing.unit as string,
+          cost_per_unit: (ing.cost_per_unit as number) ?? 0,
+          stock_quantity: (ing.stock_quantity as number) ?? 0,
+          minimum_stock: (ing.minimum_stock as number) ?? 0,
+          is_active: ing.is_active as boolean ?? true,
+        });
+      }
       setLoading(false);
-    }, 800);
-    return () => clearTimeout(timer);
+    }
+    fetchIngredient();
   }, [id]);
 
   const updateField = useCallback((updates: Partial<IngredientData>) => {
@@ -126,15 +108,26 @@ function EditIngredientForm({ id }: { id: string }) {
     return Object.keys(errs).length === 0;
   }, [data]);
 
-  const handleSave = useCallback(() => {
-    if (!validate()) return;
+  const handleSave = useCallback(async () => {
+    if (!validate() || !data) return;
     setSaving(true);
-    setTimeout(() => {
-      setSaving(false);
+    try {
+      await updateIngredient(data.id, {
+        name: data.name,
+        category: data.category || undefined,
+        unit: data.unit,
+        cost_per_unit: data.cost_per_unit,
+        minimum_stock: data.minimum_stock,
+        is_active: data.is_active,
+      });
       showToast('success', 'Ingredient saved!');
       router.push('/production/ingredients');
-    }, 1000);
-  }, [validate, showToast, router]);
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : 'Failed to save ingredient';
+      showToast('error', message);
+      setSaving(false);
+    }
+  }, [validate, data, showToast, router]);
 
   if (loading) return <Skeleton />;
   if (!data) return null;
@@ -183,8 +176,8 @@ function EditIngredientForm({ id }: { id: string }) {
             type="number"
             step="0.01"
             min={0}
-            value={data.costPerUnit}
-            onChange={(e) => updateField({ costPerUnit: e.target.value })}
+            value={String(data.cost_per_unit)}
+            onChange={(e) => updateField({ cost_per_unit: Number(e.target.value) || 0 })}
             placeholder="0.00"
           />
           <Input
@@ -192,7 +185,7 @@ function EditIngredientForm({ id }: { id: string }) {
             type="number"
             step="0.001"
             min={0}
-            value={data.stockQuantity}
+            value={String(data.stock_quantity)}
             readOnly
             className="bg-muted/50"
           />
@@ -201,23 +194,14 @@ function EditIngredientForm({ id }: { id: string }) {
             type="number"
             step="0.001"
             min={0}
-            value={data.minimumStock}
-            onChange={(e) => updateField({ minimumStock: e.target.value })}
+            value={String(data.minimum_stock)}
+            onChange={(e) => updateField({ minimum_stock: Number(e.target.value) || 0 })}
             placeholder="0"
           />
-          <div className="sm:col-span-2">
-            <Textarea
-              label="Description"
-              value={data.description}
-              onChange={(e) => updateField({ description: e.target.value })}
-              placeholder="Describe the ingredient..."
-              rows={3}
-            />
-          </div>
           <div className="flex items-start pt-6">
             <Toggle
-              checked={data.isActive}
-              onChange={(v) => updateField({ isActive: v })}
+              checked={data.is_active}
+              onChange={(v) => updateField({ is_active: v })}
               label="Active"
             />
           </div>

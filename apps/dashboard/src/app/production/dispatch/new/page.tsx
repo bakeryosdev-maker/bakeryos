@@ -7,31 +7,30 @@ import Link from 'next/link';
 import { cn } from '@bakeryos/ui';
 import { Input, Select, Textarea } from '@/components/ui/input';
 import { useToast } from '@/components/ui/toast';
+import { createClient } from '@/lib/supabase/client';
+import { createDispatch } from '@/lib/supabase/production-actions';
 
 interface DispatchItem {
   id: string;
-  product: string;
-  batch: string;
+  product_id: string;
+  batch_id: string;
   quantity: number;
 }
 
-const stores = [
-  { value: 'downtown-bakery', label: 'Downtown Bakery' },
-  { value: 'westside-wh', label: 'Westside Warehouse' },
-  { value: 'central-cafe', label: 'Central Cafe' },
-  { value: 'east-side-bakery', label: 'East Side Bakery' },
-  { value: 'mall-outlet', label: 'Mall Outlet' },
-  { value: 'airport-kiosk', label: 'Airport Kiosk' },
-];
+interface StoreOption {
+  value: string;
+  label: string;
+}
 
-const productOptions = [
-  { value: 'Sourdough Loaf', label: 'Sourdough Loaf' },
-  { value: 'Baguette', label: 'Baguette' },
-  { value: 'Croissant', label: 'Croissant' },
-  { value: 'Cake', label: 'Cake' },
-];
+interface ProductOption {
+  value: string;
+  label: string;
+}
 
-const batchOptions = ['B-2026-001', 'B-2026-002', 'B-2026-003', 'B-2026-004', 'B-2026-005'];
+interface BatchOption {
+  value: string;
+  label: string;
+}
 
 function NewDispatchForm() {
   const router = useRouter();
@@ -41,17 +40,42 @@ function NewDispatchForm() {
   const [toStore, setToStore] = useState('');
   const [notes, setNotes] = useState('');
   const [items, setItems] = useState<DispatchItem[]>([]);
+  const [storeOptions, setStoreOptions] = useState<StoreOption[]>([]);
+  const [productOptions, setProductOptions] = useState<ProductOption[]>([]);
+  const [batchOptions, setBatchOptions] = useState<BatchOption[]>([]);
   const { showToast } = useToast();
 
   useEffect(() => {
-    const timer = setTimeout(() => setLoading(false), 800);
-    return () => clearTimeout(timer);
+    const supabase = createClient();
+    async function fetchOptions() {
+      const [storesRes, productsRes, batchesRes] = await Promise.all([
+        supabase.from('stores').select('id, name').is('deleted_at', null).order('name'),
+        supabase.from('products').select('id, name').is('deleted_at', null).order('name'),
+        supabase
+          .from('production_batches')
+          .select('id, batch_number')
+          .is('deleted_at', null)
+          .in('status', ['completed', 'in_progress'])
+          .order('created_at', { ascending: false }),
+      ]);
+      if (storesRes.data) {
+        setStoreOptions(storesRes.data.map((s: Record<string, unknown>) => ({ value: s.id as string, label: s.name as string })));
+      }
+      if (productsRes.data) {
+        setProductOptions(productsRes.data.map((p: Record<string, unknown>) => ({ value: p.id as string, label: p.name as string })));
+      }
+      if (batchesRes.data) {
+        setBatchOptions(batchesRes.data.map((b: Record<string, unknown>) => ({ value: b.id as string, label: b.batch_number as string })));
+      }
+      setLoading(false);
+    }
+    fetchOptions();
   }, []);
 
-  const toStoreOptions = stores.filter((s) => s.value !== fromStore);
+  const toStoreOptions = storeOptions.filter((s) => s.value !== fromStore);
 
   const addItem = () => {
-    setItems((prev) => [...prev, { id: crypto.randomUUID(), product: '', batch: '', quantity: 0 }]);
+    setItems((prev) => [...prev, { id: crypto.randomUUID(), product_id: '', batch_id: '', quantity: 0 }]);
   };
 
   const updateItem = (id: string, updates: Partial<DispatchItem>) => {
@@ -62,17 +86,30 @@ function NewDispatchForm() {
     setItems((prev) => prev.filter((item) => item.id !== id));
   };
 
-  const handleSave = () => {
+  const handleSave = async () => {
     if (!fromStore) { showToast('error', 'Please select source store.'); return; }
     if (!toStore) { showToast('error', 'Please select destination store.'); return; }
     if (fromStore === toStore) { showToast('error', 'Source and destination stores must be different.'); return; }
     if (items.length === 0) { showToast('error', 'Please add at least one item.'); return; }
     setSaving(true);
-    setTimeout(() => {
-      setSaving(false);
+    try {
+      await createDispatch({
+        store_id: fromStore,
+        destination_store_id: toStore,
+        notes: notes || undefined,
+        items: items.map((item) => ({
+          product_id: item.product_id || undefined,
+          batch_id: item.batch_id || undefined,
+          quantity: item.quantity,
+        })),
+      });
       showToast('success', 'Dispatch created successfully!');
       setTimeout(() => router.push('/production/dispatch'), 1500);
-    }, 1000);
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : 'Failed to create dispatch';
+      showToast('error', message);
+      setSaving(false);
+    }
   };
 
   if (loading) {
@@ -99,7 +136,7 @@ function NewDispatchForm() {
         <div className="grid gap-6 sm:grid-cols-2">
           <Select label="From Store" value={fromStore} onChange={(e) => setFromStore(e.target.value)}>
             <option value="">Select source store</option>
-            {stores.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
+            {storeOptions.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
           </Select>
           <Select label="To Store" value={toStore} onChange={(e) => setToStore(e.target.value)}>
             <option value="">Select destination store</option>
@@ -131,15 +168,15 @@ function NewDispatchForm() {
                   {items.map((item) => (
                     <tr key={item.id} className="hover:bg-muted/30">
                       <td className="px-3 py-2">
-                        <select value={item.product} onChange={(e) => updateItem(item.id, { product: e.target.value })} className="w-full rounded border border-input bg-background px-2 py-1 text-sm text-foreground focus:outline-none focus:ring-1 focus:ring-ring">
+                        <select value={item.product_id} onChange={(e) => updateItem(item.id, { product_id: e.target.value })} className="w-full rounded border border-input bg-background px-2 py-1 text-sm text-foreground focus:outline-none focus:ring-1 focus:ring-ring">
                           <option value="">Select product</option>
                           {productOptions.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
                         </select>
                       </td>
                       <td className="px-3 py-2">
-                        <select value={item.batch} onChange={(e) => updateItem(item.id, { batch: e.target.value })} className="w-full rounded border border-input bg-background px-2 py-1 text-sm text-foreground focus:outline-none focus:ring-1 focus:ring-ring">
+                        <select value={item.batch_id} onChange={(e) => updateItem(item.id, { batch_id: e.target.value })} className="w-full rounded border border-input bg-background px-2 py-1 text-sm text-foreground focus:outline-none focus:ring-1 focus:ring-ring">
                           <option value="">Select batch</option>
-                          {batchOptions.map((b) => <option key={b} value={b}>{b}</option>)}
+                          {batchOptions.map((b) => <option key={b.value} value={b.value}>{b.label}</option>)}
                         </select>
                       </td>
                       <td className="px-3 py-2">

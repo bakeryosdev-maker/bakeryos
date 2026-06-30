@@ -113,9 +113,9 @@ export default function ProductsList({ products }: { products: Product[] }) {
                   )}
                 </td>
                 <td className="whitespace-nowrap px-4 py-3">
-                  <p className="text-sm font-medium text-foreground">${Number(product.price).toFixed(2)}</p>
+                  <p className="text-sm font-medium text-foreground">₹{Number(product.price).toLocaleString('en-IN')}</p>
                   {product.cost && (
-                    <p className="text-xs text-muted-foreground">Cost: ${Number(product.cost).toFixed(2)}</p>
+                    <p className="text-xs text-muted-foreground">Cost: ₹{Number(product.cost).toLocaleString('en-IN')}</p>
                   )}
                 </td>
                 <td className="whitespace-nowrap px-4 py-3">

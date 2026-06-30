@@ -1,27 +1,20 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { AlertTriangle, DollarSign, ClipboardList, TrendingUp } from 'lucide-react';
 import { cn } from '@bakeryos/ui';
+import { createClient } from '@/lib/supabase/client';
+
 interface DifferenceRecord {
   id: string;
-  sessionNumber: string;
-  registerName: string;
-  expectedAmount: number;
-  actualAmount: number;
+  session_number: string;
+  register_name: string;
+  expected_amount: number;
+  actual_amount: number;
   difference: number;
   reason: string;
-  date: string;
+  created_at: string;
 }
-
-const differenceRecords: DifferenceRecord[] = [
-  { id: '1', sessionNumber: 'CSH-26-00001', registerName: 'Main Counter', expectedAmount: 45280, actualAmount: 45130, difference: -150, reason: 'Cash miscount or misplaced', date: '2026-06-21' },
-  { id: '2', sessionNumber: 'CSH-26-00002', registerName: 'Register 2', expectedAmount: 28300, actualAmount: 28400, difference: 100, reason: 'Rounding difference', date: '2026-06-21' },
-  { id: '3', sessionNumber: 'CSH-26-00003', registerName: 'Drive Thru', expectedAmount: 15750, actualAmount: 15700, difference: -50, reason: 'Minor discrepancy', date: '2026-06-20' },
-  { id: '4', sessionNumber: 'CSH-26-00004', registerName: 'Kiosk 1', expectedAmount: 12000, actualAmount: 11750, difference: -250, reason: 'Possible data entry error', date: '2026-06-20' },
-  { id: '5', sessionNumber: 'CSH-26-00005', registerName: 'Cafe Counter', expectedAmount: 22450, actualAmount: 22480, difference: 30, reason: 'Customer change variance', date: '2026-06-19' },
-  { id: '6', sessionNumber: 'CSH-26-00006', registerName: 'Main Counter (Night)', expectedAmount: 18900, actualAmount: 18620, difference: -280, reason: 'Unverified withdrawal', date: '2026-06-19' },
-];
 
 function StatCard({ icon: Icon, label, value }: { icon: typeof DollarSign; label: string; value: string }) {
   return (
@@ -64,20 +57,52 @@ function Skeleton() {
 
 function CashDifferences() {
   const [loading, setLoading] = useState(true);
+  const [records, setRecords] = useState<DifferenceRecord[]>([]);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    const timer = setTimeout(() => setLoading(false), 600);
-    return () => clearTimeout(timer);
+    const supabase = createClient();
+    async function fetchDifferences() {
+      const { data, error } = await supabase
+        .from('cash_differences')
+        .select('id, expected_amount, actual_amount, difference, reason, created_at, session_number:cash_sessions!inner(session_number, cash_registers(name))')
+        .order('created_at', { ascending: false });
+      if (error) {
+        setError(error.message);
+        setLoading(false);
+        return;
+      }
+      const mapped: DifferenceRecord[] = (data ?? []).map((d: any) => ({
+        id: d.id,
+        session_number: d.cash_sessions?.session_number ?? '—',
+        register_name: d.cash_sessions?.cash_registers?.name ?? '—',
+        expected_amount: d.expected_amount,
+        actual_amount: d.actual_amount,
+        difference: d.difference,
+        reason: d.reason ?? '',
+        created_at: d.created_at,
+      }));
+      setRecords(mapped);
+      setLoading(false);
+    }
+    fetchDifferences();
   }, []);
 
-  const totalDifferences = differenceRecords.reduce((sum, r) => sum + Math.abs(r.difference), 0);
-  const sessionsWithDiff = differenceRecords.filter((r) => r.difference !== 0).length;
-  const avgDiff = Math.round(totalDifferences / sessionsWithDiff);
+  const { totalDifferences, sessionsWithDiff, avgDiff } = useMemo(() => {
+    const total = records.reduce((sum, r) => sum + Math.abs(r.difference), 0);
+    const withDiff = records.filter((r) => r.difference !== 0).length;
+    const avg = withDiff > 0 ? Math.round(total / withDiff) : 0;
+    return { totalDifferences: total, sessionsWithDiff: withDiff, avgDiff: avg };
+  }, [records]);
 
   const formatCurrency = (value: number) =>
     Math.abs(value).toLocaleString('en-IN', { style: 'currency', currency: 'INR' });
 
   if (loading) return <Skeleton />;
+
+  if (error) {
+    return <div className="py-12 text-center text-destructive">{error}</div>;
+  }
 
   return (
     <div className="space-y-6">
@@ -113,8 +138,10 @@ function CashDifferences() {
               </tr>
             </thead>
             <tbody className="divide-y divide-border">
-              {differenceRecords.map((record) => {
-                const pct = ((record.difference / record.expectedAmount) * 100).toFixed(2);
+              {records.map((record) => {
+                const pct = record.expected_amount !== 0
+                  ? ((record.difference / record.expected_amount) * 100).toFixed(2)
+                  : '0.00';
                 const isLarge = Math.abs(record.difference) > 100;
 
                 return (
@@ -125,10 +152,10 @@ function CashDifferences() {
                       isLarge && 'bg-destructive/5',
                     )}
                   >
-                    <td className="whitespace-nowrap px-4 py-3 font-mono text-xs text-foreground">{record.sessionNumber}</td>
-                    <td className="whitespace-nowrap px-4 py-3 text-foreground">{record.registerName}</td>
-                    <td className="whitespace-nowrap px-4 py-3 text-right text-foreground">{formatCurrency(record.expectedAmount)}</td>
-                    <td className="whitespace-nowrap px-4 py-3 text-right text-foreground">{formatCurrency(record.actualAmount)}</td>
+                    <td className="whitespace-nowrap px-4 py-3 font-mono text-xs text-foreground">{record.session_number}</td>
+                    <td className="whitespace-nowrap px-4 py-3 text-foreground">{record.register_name}</td>
+                    <td className="whitespace-nowrap px-4 py-3 text-right text-foreground">{formatCurrency(record.expected_amount)}</td>
+                    <td className="whitespace-nowrap px-4 py-3 text-right text-foreground">{formatCurrency(record.actual_amount)}</td>
                     <td
                       className={cn(
                         'whitespace-nowrap px-4 py-3 text-right font-medium',
@@ -141,10 +168,19 @@ function CashDifferences() {
                       {record.difference > 0 ? '+' : ''}{pct}%
                     </td>
                     <td className="whitespace-nowrap px-4 py-3 text-foreground">{record.reason}</td>
-                    <td className="whitespace-nowrap px-4 py-3 text-muted-foreground">{record.date}</td>
+                    <td className="whitespace-nowrap px-4 py-3 text-muted-foreground">
+                      {new Date(record.created_at).toLocaleString('en-IN', { dateStyle: 'medium' })}
+                    </td>
                   </tr>
                 );
               })}
+              {records.length === 0 && (
+                <tr>
+                  <td colSpan={8} className="py-12 text-center text-muted-foreground">
+                    No cash differences recorded.
+                  </td>
+                </tr>
+              )}
             </tbody>
           </table>
         </div>

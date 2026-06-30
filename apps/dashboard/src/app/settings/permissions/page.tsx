@@ -6,6 +6,9 @@ import {
 } from 'lucide-react';
 import Link from 'next/link';
 import { useToast } from '@/components/ui/toast';
+import { createClient } from '@/lib/supabase/client';
+
+const ORG_ID = 'e78d52bb-7fe8-4a1d-be34-d4a11cc3428f';
 
 interface PermissionData {
   code: string;
@@ -13,89 +16,6 @@ interface PermissionData {
   description: string;
   module: string;
   isSystem: boolean;
-}
-
-const permissions: PermissionData[] = [
-  { code: 'products.view', name: 'View Products', description: 'View product catalog', module: 'products', isSystem: true },
-  { code: 'products.create', name: 'Create Products', description: 'Add new products', module: 'products', isSystem: true },
-  { code: 'products.edit', name: 'Edit Products', description: 'Modify existing products', module: 'products', isSystem: true },
-  { code: 'products.delete', name: 'Delete Products', description: 'Remove products', module: 'products', isSystem: true },
-  { code: 'orders.view', name: 'View Orders', description: 'View order list', module: 'orders', isSystem: true },
-  { code: 'orders.create', name: 'Create Orders', description: 'Place new orders', module: 'orders', isSystem: true },
-  { code: 'orders.edit', name: 'Edit Orders', description: 'Modify orders', module: 'orders', isSystem: true },
-  { code: 'orders.cancel', name: 'Cancel Orders', description: 'Cancel existing orders', module: 'orders', isSystem: true },
-  { code: 'inventory.view', name: 'View Inventory', description: 'View inventory levels', module: 'inventory', isSystem: true },
-  { code: 'inventory.edit', name: 'Edit Inventory', description: 'Adjust inventory', module: 'inventory', isSystem: true },
-  { code: 'inventory.transfer', name: 'Transfer Stock', description: 'Transfer stock between stores', module: 'inventory', isSystem: true },
-  { code: 'employees.view', name: 'View Employees', description: 'View employee list', module: 'employees', isSystem: true },
-  { code: 'employees.create', name: 'Create Employees', description: 'Add new employees', module: 'employees', isSystem: true },
-  { code: 'employees.edit', name: 'Edit Employees', description: 'Modify employee details', module: 'employees', isSystem: true },
-  { code: 'employees.delete', name: 'Delete Employees', description: 'Remove employees', module: 'employees', isSystem: true },
-  { code: 'stores.view', name: 'View Stores', description: 'View store list', module: 'stores', isSystem: true },
-  { code: 'stores.edit', name: 'Edit Stores', description: 'Modify store settings', module: 'stores', isSystem: true },
-  { code: 'suppliers.view', name: 'View Suppliers', description: 'View supplier list', module: 'suppliers', isSystem: true },
-  { code: 'suppliers.create', name: 'Create Suppliers', description: 'Add new suppliers', module: 'suppliers', isSystem: true },
-  { code: 'suppliers.edit', name: 'Edit Suppliers', description: 'Modify supplier details', module: 'suppliers', isSystem: true },
-  { code: 'cash.view', name: 'View Cash', description: 'View cash register data', module: 'cash', isSystem: true },
-  { code: 'cash.edit', name: 'Manage Cash', description: 'Manage cash sessions and expenses', module: 'cash', isSystem: true },
-  { code: 'production.view', name: 'View Production', description: 'View production batches', module: 'production', isSystem: true },
-  { code: 'production.edit', name: 'Manage Production', description: 'Manage production batches and recipes', module: 'production', isSystem: true },
-  { code: 'reports.view', name: 'View Reports', description: 'View reports and analytics', module: 'reports', isSystem: true },
-  { code: 'reports.export', name: 'Export Reports', description: 'Export reports as CSV/PDF', module: 'reports', isSystem: true },
-  { code: 'reconciliation.view', name: 'View Reconciliation', description: 'View reconciliation data', module: 'reconciliation', isSystem: true },
-  { code: 'reconciliation.edit', name: 'Do Reconciliation', description: 'Perform daily reconciliation', module: 'reconciliation', isSystem: true },
-  { code: 'settings.view', name: 'View Settings', description: 'View system settings', module: 'settings', isSystem: true },
-  { code: 'settings.edit', name: 'Edit Settings', description: 'Modify system settings', module: 'settings', isSystem: true },
-  { code: 'roles.manage', name: 'Manage Roles', description: 'Create and edit roles', module: 'settings', isSystem: true },
-  { code: 'permissions.manage', name: 'Manage Permissions', description: 'Assign permissions to roles', module: 'settings', isSystem: true },
-  { code: 'audit.view', name: 'View Audit Log', description: 'View audit trail', module: 'settings', isSystem: true },
-  { code: 'backup.manage', name: 'Manage Backups', description: 'Create and restore backups', module: 'settings', isSystem: true },
-  { code: 'users.manage', name: 'Manage Users', description: 'Manage user accounts', module: 'settings', isSystem: true },
-];
-
-const assignedRoles: Record<string, string[]> = {
-  'products.view': ['Admin', 'Manager', 'Staff', 'Store Manager', 'Accountant'],
-  'products.create': ['Admin', 'Manager', 'Store Manager'],
-  'products.edit': ['Admin', 'Manager', 'Store Manager'],
-  'products.delete': ['Admin'],
-  'orders.view': ['Admin', 'Manager', 'Staff', 'Store Manager', 'Accountant'],
-  'orders.create': ['Admin', 'Manager', 'Staff', 'Store Manager'],
-  'orders.edit': ['Admin', 'Manager', 'Store Manager'],
-  'orders.cancel': ['Admin', 'Manager', 'Store Manager'],
-  'inventory.view': ['Admin', 'Manager', 'Staff', 'Store Manager', 'Accountant'],
-  'inventory.edit': ['Admin', 'Manager', 'Store Manager'],
-  'inventory.transfer': ['Admin', 'Manager', 'Store Manager'],
-  'employees.view': ['Admin', 'Manager', 'Store Manager'],
-  'employees.create': ['Admin'],
-  'employees.edit': ['Admin'],
-  'employees.delete': ['Admin'],
-  'stores.view': ['Admin', 'Manager', 'Store Manager'],
-  'stores.edit': ['Admin', 'Store Manager'],
-  'suppliers.view': ['Admin', 'Manager'],
-  'suppliers.create': ['Admin'],
-  'suppliers.edit': ['Admin'],
-  'cash.view': ['Admin', 'Manager', 'Staff', 'Store Manager', 'Accountant'],
-  'cash.edit': ['Admin', 'Manager', 'Store Manager', 'Accountant'],
-  'production.view': ['Admin', 'Manager', 'Staff', 'Store Manager'],
-  'production.edit': ['Admin', 'Manager', 'Store Manager'],
-  'reports.view': ['Admin', 'Manager', 'Store Manager', 'Accountant'],
-  'reports.export': ['Admin', 'Manager', 'Accountant'],
-  'reconciliation.view': ['Admin', 'Manager', 'Accountant'],
-  'reconciliation.edit': ['Admin', 'Manager', 'Accountant'],
-  'settings.view': ['Admin', 'Manager', 'Accountant'],
-  'settings.edit': ['Admin'],
-  'roles.manage': ['Admin'],
-  'permissions.manage': ['Admin'],
-  'audit.view': ['Admin'],
-  'backup.manage': ['Admin'],
-  'users.manage': ['Admin'],
-};
-
-interface ModuleGroup {
-  key: string;
-  label: string;
-  color: string;
-  permissions: PermissionData[];
 }
 
 const moduleConfig: Record<string, { label: string; color: string }> = {
@@ -114,16 +34,11 @@ const moduleConfig: Record<string, { label: string; color: string }> = {
 
 const moduleOrder = ['products', 'orders', 'inventory', 'employees', 'stores', 'suppliers', 'cash', 'production', 'reports', 'reconciliation', 'settings'];
 
-function groupByModule(): ModuleGroup[] {
-  const map: Record<string, ModuleGroup> = {};
-  for (const p of permissions) {
-    if (!map[p.module]) {
-      const cfg = moduleConfig[p.module] || { label: p.module, color: '' };
-      map[p.module] = { key: p.module, label: cfg.label, color: cfg.color, permissions: [] };
-    }
-    map[p.module].permissions.push(p);
-  }
-  return moduleOrder.filter((k) => map[k]).map((k) => map[k]);
+interface ModuleGroup {
+  key: string;
+  label: string;
+  color: string;
+  permissions: PermissionData[];
 }
 
 function SkeletonRow() {
@@ -140,14 +55,64 @@ function SkeletonRow() {
 
 function PageContent() {
   const [loaded, setLoaded] = useState(false);
+  const [permissions, setPermissions] = useState<PermissionData[]>([]);
+  const [assignedRoles, setAssignedRoles] = useState<Record<string, string[]>>({});
   const [search, setSearch] = useState('');
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const { showToast } = useToast();
 
   useEffect(() => {
-    const timer = setTimeout(() => setLoaded(true), 800);
-    return () => clearTimeout(timer);
-  }, []);
+    async function load() {
+      try {
+        const supabase = createClient();
+        const { data: permsData } = await supabase
+          .from('permissions')
+          .select('*')
+          .order('module');
+        if (permsData) {
+          setPermissions(permsData.map((p) => ({
+            code: p.code,
+            name: p.name,
+            description: p.description || '',
+            module: p.module || 'settings',
+            isSystem: p.is_system || false,
+          })));
+        }
+
+        const { data: rolesData } = await supabase
+          .from('roles')
+          .select('id, name')
+          .eq('organization_id', ORG_ID);
+        const { data: permLinks } = await supabase
+          .from('role_permissions')
+          .select('role_id, permission_id');
+        const { data: allPerms } = await supabase
+          .from('permissions')
+          .select('id, code');
+
+        const permIdToCode = new Map<string, string>();
+        allPerms?.forEach((p) => permIdToCode.set(p.id, p.code));
+        const roleIdToName = new Map<string, string>();
+        rolesData?.forEach((r) => roleIdToName.set(r.id, r.name));
+
+        const roleMap: Record<string, string[]> = {};
+        permLinks?.forEach((rp) => {
+          const code = permIdToCode.get(rp.permission_id);
+          const roleName = roleIdToName.get(rp.role_id);
+          if (code && roleName) {
+            if (!roleMap[code]) roleMap[code] = [];
+            roleMap[code].push(roleName);
+          }
+        });
+        setAssignedRoles(roleMap);
+      } catch {
+        showToast('error', 'Failed to load permissions');
+      } finally {
+        setLoaded(true);
+      }
+    }
+    load();
+  }, [showToast]);
 
   const toggleCollapse = (key: string) => {
     setCollapsed((prev) => {
@@ -158,8 +123,19 @@ function PageContent() {
     });
   };
 
-  const groups = groupByModule();
-  const filtered = groups
+  const groups: ModuleGroup[] = [];
+  const map: Record<string, ModuleGroup> = {};
+  for (const p of permissions) {
+    if (!map[p.module]) {
+      const cfg = moduleConfig[p.module] || { label: p.module, color: '' };
+      map[p.module] = { key: p.module, label: cfg.label, color: cfg.color, permissions: [] };
+      groups.push(map[p.module]);
+    }
+    map[p.module].permissions.push(p);
+  }
+  const sortedGroups = moduleOrder.filter((k) => map[k]).map((k) => map[k]);
+
+  const filtered = sortedGroups
     .map((g) => ({
       ...g,
       permissions: g.permissions.filter(
@@ -199,7 +175,6 @@ function PageContent() {
 
   return (
     <div className="space-y-6">
-      {/* Breadcrumb */}
       <nav className="flex items-center gap-1.5 text-sm text-muted-foreground">
         <Link href="/settings" className="transition-colors hover:text-foreground">Dashboard</Link>
         <ChevronRight className="h-3.5 w-3.5" />
@@ -208,7 +183,6 @@ function PageContent() {
         <span className="text-foreground">Permissions</span>
       </nav>
 
-      {/* Header */}
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1 className="flex items-center gap-3 text-3xl font-bold text-foreground">
@@ -216,12 +190,11 @@ function PageContent() {
             Permissions
           </h1>
           <p className="mt-1 text-muted-foreground">
-            {totalPermissions} system permissions across {groups.length} modules
+            {totalPermissions} system permissions across {sortedGroups.length} modules
           </p>
         </div>
       </div>
 
-      {/* Search */}
       <div className="relative">
         <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
         <input
@@ -233,7 +206,6 @@ function PageContent() {
         />
       </div>
 
-      {/* Module Groups */}
       {filtered.length === 0 ? (
         <div className="rounded-xl border bg-card py-16 text-center text-muted-foreground">
           <KeyRound className="mx-auto mb-3 h-10 w-10 text-muted-foreground/50" />
@@ -245,7 +217,6 @@ function PageContent() {
           const isCollapsed = collapsed.has(group.key);
           return (
             <div key={group.key} className="overflow-hidden rounded-xl border bg-card shadow-sm">
-              {/* Module Header */}
               <button
                 onClick={() => toggleCollapse(group.key)}
                 className={`flex w-full items-center justify-between border-b px-5 py-3 text-left text-sm font-semibold transition-colors hover:brightness-95 ${group.color}`}
@@ -264,7 +235,6 @@ function PageContent() {
                 )}
               </button>
 
-              {/* Permission Table */}
               {!isCollapsed && (
                 <div className="overflow-x-auto">
                   <table className="min-w-full divide-y divide-border">
@@ -327,7 +297,6 @@ function PageContent() {
         })
       )}
 
-      {/* Footer */}
       <div className="flex items-center justify-between text-sm text-muted-foreground">
         <span>Showing {filtered.reduce((acc, g) => acc + g.permissions.length, 0)} of {totalPermissions} permissions</span>
         <span className="inline-flex items-center gap-1.5">

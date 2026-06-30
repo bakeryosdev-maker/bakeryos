@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import {
   Save,
@@ -11,18 +11,8 @@ import { cn } from '@bakeryos/ui';
 import { Input, Select, Textarea } from '@/components/ui/input';
 import { useToast } from '@/components/ui/toast';
 import Link from 'next/link';
-
-const storeOptions = [
-  { value: 'downtown', label: 'Downtown Bakery' },
-  { value: 'mall-kiosk', label: 'Mall Kiosk' },
-  { value: 'warehouse', label: 'Warehouse' },
-];
-
-const recipeOptions = [
-  { value: 'sourdough', label: 'Sourdough Bread' },
-  { value: 'croissants', label: 'Butter Croissants' },
-  { value: 'chocolate-cake', label: 'Chocolate Cake' },
-];
+import { createClient } from '@/lib/supabase/client';
+import { createBatch } from '@/lib/supabase/production-actions';
 
 const yieldUnitOptions = [
   { value: 'unit', label: 'unit' },
@@ -46,17 +36,47 @@ function NewBatchForm() {
   const [yieldUnit, setYieldUnit] = useState('unit');
   const [notes, setNotes] = useState('');
   const [saving, setSaving] = useState(false);
+  const [storeOptions, setStoreOptions] = useState<{ value: string; label: string }[]>([]);
+  const [recipeOptions, setRecipeOptions] = useState<{ value: string; label: string }[]>([]);
   const { showToast } = useToast();
 
-  const handleSave = useCallback(() => {
+  useEffect(() => {
+    const supabase = createClient();
+    async function fetchOptions() {
+      const [storesRes, recipesRes] = await Promise.all([
+        supabase.from('stores').select('id, name').is('deleted_at', null).order('name'),
+        supabase.from('recipes').select('id, name').is('deleted_at', null).eq('is_active', true).order('name'),
+      ]);
+      if (storesRes.data) {
+        setStoreOptions(storesRes.data.map((s: Record<string, unknown>) => ({ value: s.id as string, label: s.name as string })));
+      }
+      if (recipesRes.data) {
+        setRecipeOptions(recipesRes.data.map((r: Record<string, unknown>) => ({ value: r.id as string, label: r.name as string })));
+      }
+    }
+    fetchOptions();
+  }, []);
+
+  const handleSave = useCallback(async () => {
     if (!store || !recipe || !quantity) return;
     setSaving(true);
-    setTimeout(() => {
-      setSaving(false);
+    try {
+      await createBatch({
+        store_id: store,
+        recipe_id: recipe,
+        production_date: productionDate,
+        quantity: Number(quantity),
+        yield_unit: yieldUnit,
+        notes: notes || undefined,
+      });
       showToast('success', 'Batch created!');
       setTimeout(() => router.push('/production/batches'), 1000);
-    }, 1000);
-  }, [store, recipe, quantity, showToast, router]);
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : 'Failed to create batch';
+      showToast('error', message);
+      setSaving(false);
+    }
+  }, [store, recipe, productionDate, quantity, yieldUnit, notes, showToast, router]);
 
   return (
     <div>
@@ -77,7 +97,7 @@ function NewBatchForm() {
         <div className="p-6">
           <div className="mb-6 rounded-lg bg-muted/50 px-4 py-3">
             <p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">Batch Number</p>
-            <p className="mt-0.5 font-mono text-lg font-semibold text-foreground">BCH-26-{String(Math.floor(Math.random() * 90000) + 10000)}</p>
+            <p className="mt-0.5 font-mono text-lg font-semibold text-foreground">Auto-generated on save</p>
           </div>
 
           <div className="grid gap-6 sm:grid-cols-2">

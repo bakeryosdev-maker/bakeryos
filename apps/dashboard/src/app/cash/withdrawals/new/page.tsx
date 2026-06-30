@@ -6,6 +6,8 @@ import { Save, Loader2, ArrowUpFromLine } from 'lucide-react';
 import { cn } from '@bakeryos/ui';
 import { Input, Select, Textarea } from '@/components/ui/input';
 import { useToast } from '@/components/ui/toast';
+import { createClient } from '@/lib/supabase/client';
+import { createWithdrawal } from '@/lib/supabase/actions';
 
 interface FormData {
   session: string;
@@ -14,10 +16,7 @@ interface FormData {
   description: string;
 }
 
-const sessions = [
-  { value: 'CSH-26-00001', label: 'CSH-26-00001 - Main Counter' },
-  { value: 'CSH-26-00002', label: 'CSH-26-00002 - Register 2' },
-];
+interface DbSession { id: string; session_number: string; register_name: string; }
 
 const reasonOptions = [
   'Owner Pickup',
@@ -26,25 +25,6 @@ const reasonOptions = [
   'Cash Deposit Prep',
   'Other',
 ];
-
-const currentBalance = 45280;
-
-function Skeleton() {
-  return (
-    <div className="animate-pulse space-y-6">
-      <div className="grid gap-6 sm:grid-cols-2">
-        {[1, 2, 3, 4].map((i) => (
-          <div key={i} className="space-y-2">
-            <div className="h-4 w-20 rounded bg-muted" />
-            <div className="h-10 w-full rounded-lg bg-muted" />
-          </div>
-        ))}
-      </div>
-      <div className="h-24 w-full rounded-lg bg-muted" />
-      <div className="h-10 w-32 rounded-lg bg-muted" />
-    </div>
-  );
-}
 
 function NewWithdrawalForm() {
   const router = useRouter();
@@ -58,10 +38,24 @@ function NewWithdrawalForm() {
     description: '',
   });
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [sessions, setSessions] = useState<DbSession[]>([]);
 
   useEffect(() => {
-    const timer = setTimeout(() => setLoading(false), 600);
-    return () => clearTimeout(timer);
+    const supabase = createClient();
+    async function fetchData() {
+      const { data } = await supabase
+        .from('cash_sessions')
+        .select('id, session_number, cash_registers(name)')
+        .eq('status', 'open')
+        .order('opened_at', { ascending: false });
+      setSessions((data ?? []).map((s: any) => ({
+        id: s.id,
+        session_number: s.session_number,
+        register_name: s.cash_registers?.name ?? '—',
+      })));
+      setLoading(false);
+    }
+    fetchData();
   }, []);
 
   const updateField = useCallback((updates: Partial<FormData>) => {
@@ -82,17 +76,40 @@ function NewWithdrawalForm() {
     return Object.keys(errs).length === 0;
   }, [data]);
 
-  const handleSave = useCallback(() => {
+  const handleSave = useCallback(async () => {
     if (!validate()) return;
     setSaving(true);
-    setTimeout(() => {
-      setSaving(false);
-      showToast('success', `Withdrawal of ₹${parseFloat(data.amount).toLocaleString('en-IN')} created. New balance: ₹${(currentBalance - parseFloat(data.amount)).toLocaleString('en-IN')}`);
+    try {
+      await createWithdrawal({
+        session_id: data.session,
+        amount: parseFloat(data.amount),
+        reason: data.reason,
+        description: data.description || undefined,
+      });
+      showToast('success', `Withdrawal of ₹${parseFloat(data.amount).toLocaleString('en-IN')} recorded.`);
       router.push('/cash/sessions');
-    }, 1000);
+    } catch (err: any) {
+      showToast('error', err.message || 'Failed to save withdrawal');
+      setSaving(false);
+    }
   }, [validate, data, showToast, router]);
 
-  if (loading) return <Skeleton />;
+  if (loading) {
+    return (
+      <div className="animate-pulse space-y-6">
+        <div className="grid gap-6 sm:grid-cols-2">
+          {[1, 2, 3, 4].map((i) => (
+            <div key={i} className="space-y-2">
+              <div className="h-4 w-20 rounded bg-muted" />
+              <div className="h-10 w-full rounded-lg bg-muted" />
+            </div>
+          ))}
+        </div>
+        <div className="h-24 w-full rounded-lg bg-muted" />
+        <div className="h-10 w-32 rounded-lg bg-muted" />
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6">
@@ -110,15 +127,6 @@ function NewWithdrawalForm() {
         </div>
 
         <div className="p-6">
-          <div className="mb-6 rounded-lg bg-muted/50 px-4 py-3">
-            <p className="text-sm text-muted-foreground">
-              Current Register Balance:{' '}
-              <span className="font-semibold text-foreground">
-                ₹{currentBalance.toLocaleString('en-IN')}
-              </span>
-            </p>
-          </div>
-
           <div className="grid gap-6 sm:grid-cols-2">
             <Select
               label="Session"
@@ -128,7 +136,7 @@ function NewWithdrawalForm() {
             >
               <option value="">Select open session</option>
               {sessions.map((s) => (
-                <option key={s.value} value={s.value}>{s.label}</option>
+                <option key={s.id} value={s.id}>{s.session_number} - {s.register_name}</option>
               ))}
             </Select>
 

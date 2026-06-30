@@ -22,6 +22,7 @@ import { Tabs, TabList, Tab, TabPanel } from '@/components/ui/tabs';
 import { Input, Select, Textarea } from '@/components/ui/input';
 import { Toggle } from '@/components/ui/toggle';
 import { useToast } from '@/components/ui/toast';
+import { createClient } from '@/lib/supabase/client';
 
 interface Variant {
   id: string;
@@ -78,15 +79,6 @@ interface ProductData {
   cholesterol: string;
 }
 
-const categories = ['Bread', 'Pastry', 'Cake', 'Cookie', 'Beverage', 'Other'];
-const stores = [
-  { value: 'downtown-bakery', label: 'Downtown Bakery' },
-  { value: 'westside-wh', label: 'Westside Warehouse' },
-  { value: 'airport-kiosk', label: 'Airport Kiosk' },
-  { value: 'central-cafe', label: 'Central Cafe' },
-  { value: 'east-side-bakery', label: 'East Side Bakery' },
-  { value: 'mall-outlet', label: 'Mall Outlet' },
-];
 const gstRates = ['0%', '5%', '12%', '18%', '28%'];
 const units = ['pcs', 'kg', 'g', 'l', 'ml', 'pack', 'box', 'dozen'];
 const weightUnits = ['g', 'kg', 'lb', 'oz'];
@@ -101,133 +93,73 @@ const tabs = [
   { value: 'dietary', label: 'Dietary', icon: Apple },
 ];
 
-const mockProducts: Record<string, ProductData> = {
-  '1': {
-    id: '1', name: 'Sourdough Boule', description: 'Classic artisan sourdough bread made with natural starter.', category: 'Bread',
-    tags: 'artisan, sourdough, organic', store: 'downtown-bakery', featured: true, sortOrder: 1,
-    sellingPrice: '6.50', costPrice: '2.80', gstRate: '0%', hsnCode: '1905', taxInclusive: false,
-    unit: 'pcs', weight: '900', weightUnit: 'g', sku: 'BRD-001', barcode: '890123456001',
-    shelfLife: '5', shelfLifeUnit: 'days', minOrderQty: '1', maxOrderQty: '50', preparationTime: '1440',
-    calorieInfo: '250 kcal per slice', allergenInfo: 'Contains: Wheat Gluten', dietaryInfo: ['Vegetarian', 'Vegan', 'Dairy Free', 'Nut Free'],
-    variants: [{ id: 'v1', name: 'Whole Wheat', sku: 'BRD-001-WW', priceAdjustment: 1.00, costAdjustment: 0.50 }],
-    images: [{ id: 'img1', url: '', alt: 'Sourdough Boule', isPrimary: true }],
-    servingSize: '1 slice (60g)', calories: '150', protein: '5g', carbs: '30g', fat: '0.5g', fiber: '2g', sugar: '1g', sodium: '300mg', cholesterol: '0mg',
-  },
-  '2': {
-    id: '2', name: 'Croissant', description: 'Buttery, flaky French croissant.', category: 'Pastry',
-    tags: 'butter, french, flaky', store: 'central-cafe', featured: true, sortOrder: 2,
-    sellingPrice: '4.00', costPrice: '1.50', gstRate: '5%', hsnCode: '1905', taxInclusive: false,
-    unit: 'pcs', weight: '100', weightUnit: 'g', sku: 'PST-001', barcode: '890123456002',
-    shelfLife: '3', shelfLifeUnit: 'days', minOrderQty: '1', maxOrderQty: '100', preparationTime: '360',
-    calorieInfo: '230 kcal per piece', allergenInfo: 'Contains: Wheat, Milk, Butter, Eggs', dietaryInfo: ['Vegetarian'],
-    variants: [{ id: 'v2', name: 'Chocolate Croissant', sku: 'PST-001-CHOC', priceAdjustment: 1.50, costAdjustment: 0.60 }],
-    images: [{ id: 'img2', url: '', alt: 'Croissant', isPrimary: true }],
-    servingSize: '1 piece (80g)', calories: '230', protein: '5g', carbs: '26g', fat: '12g', fiber: '1g', sugar: '6g', sodium: '250mg', cholesterol: '35mg',
-  },
-  '3': {
-    id: '3', name: 'Chocolate Chip Cookie', description: 'Soft-baked cookie with premium chocolate chips.', category: 'Cookie',
-    tags: 'chocolate, soft-baked', store: '', featured: false, sortOrder: 3,
-    sellingPrice: '3.50', costPrice: '1.20', gstRate: '5%', hsnCode: '1905', taxInclusive: false,
-    unit: 'pcs', weight: '60', weightUnit: 'g', sku: 'COK-001', barcode: '890123456003',
-    shelfLife: '14', shelfLifeUnit: 'days', minOrderQty: '1', maxOrderQty: '200', preparationTime: '45',
-    calorieInfo: '180 kcal per cookie', allergenInfo: 'Contains: Wheat, Milk, Eggs, Soy', dietaryInfo: ['Vegetarian'],
-    variants: [], images: [{ id: 'img3', url: '', alt: 'Chocolate Chip Cookie', isPrimary: true }],
-    servingSize: '1 cookie (60g)', calories: '180', protein: '3g', carbs: '24g', fat: '9g', fiber: '1g', sugar: '14g', sodium: '120mg', cholesterol: '15mg',
-  },
-  '4': {
-    id: '4', name: 'Blueberry Muffin', description: 'Moist muffin loaded with fresh blueberries.', category: 'Pastry',
-    tags: 'blueberry, muffin', store: 'central-cafe', featured: false, sortOrder: 4,
-    sellingPrice: '4.50', costPrice: '1.80', gstRate: '5%', hsnCode: '1905', taxInclusive: false,
-    unit: 'pcs', weight: '120', weightUnit: 'g', sku: 'PST-002', barcode: '890123456004',
-    shelfLife: '4', shelfLifeUnit: 'days', minOrderQty: '1', maxOrderQty: '60', preparationTime: '50',
-    calorieInfo: '320 kcal per muffin', allergenInfo: 'Contains: Wheat, Milk, Eggs', dietaryInfo: ['Vegetarian'],
-    variants: [], images: [{ id: 'img4', url: '', alt: 'Blueberry Muffin', isPrimary: true }],
-    servingSize: '1 muffin (120g)', calories: '320', protein: '5g', carbs: '45g', fat: '14g', fiber: '2g', sugar: '22g', sodium: '280mg', cholesterol: '40mg',
-  },
-  '5': {
-    id: '5', name: 'Cinnamon Roll', description: 'Soft dough rolled with cinnamon sugar and cream cheese icing.', category: 'Pastry',
-    tags: 'cinnamon, cream cheese', store: 'central-cafe', featured: true, sortOrder: 5,
-    sellingPrice: '5.00', costPrice: '2.00', gstRate: '5%', hsnCode: '1905', taxInclusive: false,
-    unit: 'pcs', weight: '150', weightUnit: 'g', sku: 'PST-003', barcode: '890123456005',
-    shelfLife: '3', shelfLifeUnit: 'days', minOrderQty: '1', maxOrderQty: '40', preparationTime: '180',
-    calorieInfo: '380 kcal per roll', allergenInfo: 'Contains: Wheat, Milk, Eggs', dietaryInfo: ['Vegetarian'],
-    variants: [], images: [{ id: 'img5', url: '', alt: 'Cinnamon Roll', isPrimary: true }],
-    servingSize: '1 roll (150g)', calories: '380', protein: '6g', carbs: '52g', fat: '17g', fiber: '1g', sugar: '28g', sodium: '350mg', cholesterol: '45mg',
-  },
-  '6': {
-    id: '6', name: 'Bagel - Plain', description: 'Classic boiled bagel with chewy texture.', category: 'Bread',
-    tags: 'bagel, plain', store: '', featured: false, sortOrder: 6,
-    sellingPrice: '2.50', costPrice: '0.90', gstRate: '0%', hsnCode: '1905', taxInclusive: false,
-    unit: 'pcs', weight: '110', weightUnit: 'g', sku: 'BRD-002', barcode: '890123456006',
-    shelfLife: '7', shelfLifeUnit: 'days', minOrderQty: '1', maxOrderQty: '100', preparationTime: '120',
-    calorieInfo: '280 kcal per bagel', allergenInfo: 'Contains: Wheat, Gluten', dietaryInfo: ['Vegetarian', 'Vegan', 'Dairy Free', 'Nut Free'],
-    variants: [{ id: 'v6', name: 'Everything Bagel', sku: 'BRD-002-EV', priceAdjustment: 0.50, costAdjustment: 0.20 }],
-    images: [{ id: 'img6', url: '', alt: 'Plain Bagel', isPrimary: true }],
-    servingSize: '1 bagel (110g)', calories: '280', protein: '10g', carbs: '54g', fat: '1.5g', fiber: '2g', sugar: '4g', sodium: '450mg', cholesterol: '0mg',
-  },
-  '7': {
-    id: '7', name: 'Banana Bread Loaf', description: 'Moist banana bread made with ripe bananas.', category: 'Bread',
-    tags: 'banana, loaf', store: 'downtown-bakery', featured: false, sortOrder: 7,
-    sellingPrice: '7.00', costPrice: '3.20', gstRate: '0%', hsnCode: '1905', taxInclusive: false,
-    unit: 'pcs', weight: '500', weightUnit: 'g', sku: 'BRD-003', barcode: '890123456007',
-    shelfLife: '5', shelfLifeUnit: 'days', minOrderQty: '1', maxOrderQty: '30', preparationTime: '90',
-    calorieInfo: '200 kcal per slice', allergenInfo: 'Contains: Wheat, Milk, Eggs', dietaryInfo: ['Vegetarian', 'Nut Free'],
-    variants: [], images: [{ id: 'img7', url: '', alt: 'Banana Bread Loaf', isPrimary: true }],
-    servingSize: '1 slice (80g)', calories: '200', protein: '4g', carbs: '35g', fat: '6g', fiber: '1g', sugar: '18g', sodium: '180mg', cholesterol: '30mg',
-  },
-  '8': {
-    id: '8', name: 'Apple Pie (Whole)', description: 'Whole apple pie with lattice crust.', category: 'Cake',
-    tags: 'apple, pie, whole', store: 'downtown-bakery', featured: true, sortOrder: 8,
-    sellingPrice: '18.00', costPrice: '7.50', gstRate: '12%', hsnCode: '1905', taxInclusive: false,
-    unit: 'pcs', weight: '900', weightUnit: 'g', sku: 'CAK-001', barcode: '890123456008',
-    shelfLife: '4', shelfLifeUnit: 'days', minOrderQty: '1', maxOrderQty: '10', preparationTime: '180',
-    calorieInfo: '350 kcal per slice', allergenInfo: 'Contains: Wheat, Milk, Butter', dietaryInfo: ['Vegetarian'],
-    variants: [], images: [{ id: 'img8', url: '', alt: 'Apple Pie (Whole)', isPrimary: true }],
-    servingSize: '1 slice (120g)', calories: '350', protein: '3g', carbs: '50g', fat: '16g', fiber: '3g', sugar: '30g', sodium: '200mg', cholesterol: '20mg',
-  },
-  '9': {
-    id: '9', name: 'Brownie', description: 'Rich fudge brownie with cocoa.', category: 'Cookie',
-    tags: 'chocolate, fudge', store: '', featured: false, sortOrder: 9,
-    sellingPrice: '4.00', costPrice: '1.60', gstRate: '5%', hsnCode: '1905', taxInclusive: false,
-    unit: 'pcs', weight: '80', weightUnit: 'g', sku: 'COK-002', barcode: '890123456009',
-    shelfLife: '10', shelfLifeUnit: 'days', minOrderQty: '1', maxOrderQty: '100', preparationTime: '60',
-    calorieInfo: '290 kcal per brownie', allergenInfo: 'Contains: Wheat, Milk, Eggs', dietaryInfo: ['Vegetarian', 'Nut Free'],
-    variants: [{ id: 'v9', name: 'Walnut Brownie', sku: 'COK-002-WN', priceAdjustment: 1.00, costAdjustment: 0.40 }],
-    images: [{ id: 'img9', url: '', alt: 'Brownie', isPrimary: true }],
-    servingSize: '1 brownie (80g)', calories: '290', protein: '4g', carbs: '36g', fat: '16g', fiber: '2g', sugar: '24g', sodium: '100mg', cholesterol: '35mg',
-  },
-  '10': {
-    id: '10', name: 'Focaccia', description: 'Italian flatbread with olive oil and rosemary.', category: 'Bread',
-    tags: 'italian, flatbread, rosemary', store: 'downtown-bakery', featured: false, sortOrder: 10,
-    sellingPrice: '5.50', costPrice: '2.20', gstRate: '0%', hsnCode: '1905', taxInclusive: false,
-    unit: 'pcs', weight: '400', weightUnit: 'g', sku: 'BRD-004', barcode: '890123456010',
-    shelfLife: '4', shelfLifeUnit: 'days', minOrderQty: '1', maxOrderQty: '30', preparationTime: '240',
-    calorieInfo: '180 kcal per slice', allergenInfo: 'Contains: Wheat Gluten', dietaryInfo: ['Vegetarian', 'Vegan', 'Dairy Free', 'Nut Free'],
-    variants: [], images: [{ id: 'img10', url: '', alt: 'Focaccia', isPrimary: true }],
-    servingSize: '1 slice (80g)', calories: '180', protein: '5g', carbs: '28g', fat: '5g', fiber: '1g', sugar: '1g', sodium: '380mg', cholesterol: '0mg',
-  },
-  '11': {
-    id: '11', name: 'Cold Brew Coffee', description: 'Smooth cold-brewed coffee concentrate.', category: 'Beverage',
-    tags: 'coffee, cold brew', store: 'central-cafe', featured: false, sortOrder: 11,
-    sellingPrice: '4.50', costPrice: '1.75', gstRate: '18%', hsnCode: '2202', taxInclusive: false,
-    unit: 'l', weight: '1', weightUnit: 'kg', sku: 'BEV-001', barcode: '890123456011',
-    shelfLife: '30', shelfLifeUnit: 'days', minOrderQty: '1', maxOrderQty: '50', preparationTime: '1440',
-    calorieInfo: '5 kcal per serving', allergenInfo: 'None', dietaryInfo: ['Vegan', 'Gluten Free', 'Dairy Free', 'Nut Free'],
-    variants: [{ id: 'v11', name: 'Vanilla Cold Brew', sku: 'BEV-001-VN', priceAdjustment: 1.00, costAdjustment: 0.30 }],
-    images: [{ id: 'img11', url: '', alt: 'Cold Brew Coffee', isPrimary: true }],
-    servingSize: '1 cup (240ml)', calories: '5', protein: '0g', carbs: '0g', fat: '0g', fiber: '0g', sugar: '0g', sodium: '10mg', cholesterol: '0mg',
-  },
-  '12': {
-    id: '12', name: 'Chocolate Cake (Slice)', description: 'Rich chocolate layer cake slice.', category: 'Cake',
-    tags: 'chocolate, layer cake', store: 'downtown-bakery', featured: true, sortOrder: 12,
-    sellingPrice: '5.50', costPrice: '2.40', gstRate: '12%', hsnCode: '1905', taxInclusive: false,
-    unit: 'pcs', weight: '150', weightUnit: 'g', sku: 'CAK-002', barcode: '890123456012',
-    shelfLife: '3', shelfLifeUnit: 'days', minOrderQty: '1', maxOrderQty: '30', preparationTime: '120',
-    calorieInfo: '420 kcal per slice', allergenInfo: 'Contains: Wheat, Milk, Eggs, Soy', dietaryInfo: ['Vegetarian', 'Nut Free'],
-    variants: [], images: [{ id: 'img12', url: '', alt: 'Chocolate Cake (Slice)', isPrimary: true }],
-    servingSize: '1 slice (150g)', calories: '420', protein: '6g', carbs: '52g', fat: '22g', fiber: '2g', sugar: '38g', sodium: '320mg', cholesterol: '55mg',
-  },
-};
+
+
+async function fetchProduct(id: string): Promise<ProductData | null> {
+  const supabase = createClient();
+  const { data, error } = await supabase
+    .from('products')
+    .select('*, category:categories(id, name), store:stores(id, name, slug), variants:product_variants(*), images:product_images(*)')
+    .eq('id', id)
+    .is('deleted_at', null)
+    .single();
+
+  if (error || !data) return null;
+
+  const cat = Array.isArray(data.category) ? data.category[0] : data.category;
+  const sto = Array.isArray(data.store) ? data.store[0] : data.store;
+
+  return {
+    id: data.id,
+    name: data.name ?? '',
+    description: data.description ?? '',
+    category: cat?.name ?? '',
+    tags: Array.isArray(data.tags) ? data.tags.join(', ') : (data.tags ?? ''),
+    store: sto?.slug ?? '',
+    featured: data.is_featured ?? false,
+    sortOrder: data.sort_order ?? 0,
+    sellingPrice: String(data.price ?? ''),
+    costPrice: String(data.cost ?? ''),
+    gstRate: data.gst_rate != null ? `${data.gst_rate}%` : '',
+    hsnCode: data.hsn_code ?? '',
+    taxInclusive: data.tax_inclusive ?? false,
+    unit: data.unit ?? 'pcs',
+    weight: data.weight != null ? String(data.weight) : '',
+    weightUnit: data.weight_unit ?? 'g',
+    sku: data.sku ?? '',
+    barcode: data.barcode ?? '',
+    shelfLife: data.shelf_life_days != null ? String(data.shelf_life_days) : '',
+    shelfLifeUnit: 'days',
+    minOrderQty: data.min_order_qty != null ? String(data.min_order_qty) : '1',
+    maxOrderQty: data.max_order_qty != null ? String(data.max_order_qty) : '',
+    preparationTime: data.preparation_time != null ? String(data.preparation_time) : '',
+    calorieInfo: data.calorie_info ?? '',
+    allergenInfo: data.allergen_info ?? '',
+    dietaryInfo: Array.isArray(data.dietary_info) ? data.dietary_info : [],
+    variants: (data.variants ?? []).map((v: Record<string, unknown>) => ({
+      id: v.id as string,
+      name: (v.name as string) ?? '',
+      sku: (v.sku as string) ?? '',
+      priceAdjustment: Number(v.price_adjustment ?? 0),
+      costAdjustment: Number(v.cost_adjustment ?? 0),
+    })),
+    images: (data.images ?? []).map((img: Record<string, unknown>) => ({
+      id: img.id as string,
+      url: (img.url as string) ?? '',
+      alt: (img.alt_text as string) ?? '',
+      isPrimary: (img.is_primary as boolean) ?? false,
+    })),
+    servingSize: '',
+    calories: '',
+    protein: '',
+    carbs: '',
+    fat: '',
+    fiber: '',
+    sugar: '',
+    sodium: '',
+    cholesterol: '',
+  };
+}
 
 function Skeleton() {
   return (
@@ -254,10 +186,14 @@ function BasicTab({
   data,
   onChange,
   errors,
+  dbCategories,
+  dbStores,
 }: {
   data: ProductData;
   onChange: (updates: Partial<ProductData>) => void;
   errors: Record<string, string>;
+  dbCategories: { id: string; name: string }[];
+  dbStores: { slug: string; name: string }[];
 }) {
   const [tagInput, setTagInput] = useState('');
   const tags = data.tags ? data.tags.split(',').map((t) => t.trim()).filter(Boolean) : [];
@@ -299,8 +235,8 @@ function BasicTab({
           onChange={(e) => onChange({ category: e.target.value })}
         >
           <option value="">Select category</option>
-          {categories.map((c) => (
-            <option key={c} value={c}>{c}</option>
+          {dbCategories.map((c) => (
+            <option key={c.id} value={c.name}>{c.name}</option>
           ))}
         </Select>
         <div className="sm:col-span-2">
@@ -355,8 +291,8 @@ function BasicTab({
           onChange={(e) => onChange({ store: e.target.value })}
         >
           <option value="">All Stores</option>
-          {stores.map((s) => (
-            <option key={s.value} value={s.value}>{s.label}</option>
+          {dbStores.map((s) => (
+            <option key={s.slug} value={s.slug}>{s.name}</option>
           ))}
         </Select>
         <Input
@@ -849,14 +785,31 @@ function EditProductForm({ id }: { id: string }) {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [dbCategories, setDbCategories] = useState<{ id: string; name: string }[]>([]);
+  const [dbStores, setDbStores] = useState<{ slug: string; name: string }[]>([]);
   const { showToast } = useToast();
 
   useEffect(() => {
-    const timer = setTimeout(() => {
-      setData(mockProducts[id] || null);
-      setLoading(false);
-    }, 800);
-    return () => clearTimeout(timer);
+    let cancelled = false;
+    const supabase = createClient();
+
+    Promise.all([
+      fetchProduct(id),
+      supabase.from('categories').select('id, name').is('deleted_at', null).order('name'),
+      supabase.from('stores').select('id, name, slug').is('deleted_at', null).order('name'),
+    ])
+      .then(([product, catRes, storeRes]) => {
+        if (!cancelled) {
+          setData(product);
+          setDbCategories(catRes.data ?? []);
+          setDbStores(storeRes.data ?? []);
+          setLoading(false);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => { cancelled = true; };
   }, [id]);
 
   const updateField = useCallback((updates: Partial<ProductData>) => {
@@ -876,17 +829,80 @@ function EditProductForm({ id }: { id: string }) {
     return Object.keys(errs).length === 0;
   }, [data]);
 
-  const handleSave = useCallback(() => {
-    if (!validate()) return;
+  const handleSave = useCallback(async () => {
+    if (!validate() || !data) return;
     setSaving(true);
-    setTimeout(() => {
-      setSaving(false);
+    try {
+      const supabase = createClient();
+      const categoryRow = data.category
+        ? (await supabase.from('categories').select('id').eq('name', data.category).limit(1)).data?.[0]
+        : null;
+
+      const { error } = await supabase
+        .from('products')
+        .update({
+          name: data.name,
+          description: data.description,
+          category_id: categoryRow?.id ?? null,
+          price: parseFloat(data.sellingPrice) || 0,
+          cost: parseFloat(data.costPrice) || 0,
+          is_featured: data.featured,
+          sort_order: data.sortOrder,
+          sku: data.sku || null,
+          barcode: data.barcode || null,
+          gst_rate: parseFloat(data.gstRate) || 0,
+          hsn_code: data.hsnCode || null,
+          tax_inclusive: data.taxInclusive,
+          unit: data.unit,
+          weight: parseFloat(data.weight) || null,
+          weight_unit: data.weightUnit,
+          shelf_life_days: parseInt(data.shelfLife) || null,
+          min_order_qty: parseInt(data.minOrderQty) || 1,
+          max_order_qty: parseInt(data.maxOrderQty) || null,
+          preparation_time: parseInt(data.preparationTime) || null,
+          calorie_info: data.calorieInfo || null,
+          allergen_info: data.allergenInfo || null,
+          dietary_info: data.dietaryInfo.length > 0 ? data.dietaryInfo : null,
+          tags: data.tags ? data.tags.split(',').map((t) => t.trim()).filter(Boolean) : null,
+        })
+        .eq('id', data.id);
+
+      if (error) throw error;
+
+      // Upsert variants
+      for (const v of data.variants) {
+        await supabase.from('product_variants').upsert({
+          id: v.id,
+          product_id: data.id,
+          name: v.name,
+          sku: v.sku || null,
+          price_adjustment: v.priceAdjustment,
+          cost_adjustment: v.costAdjustment,
+        });
+      }
+
       showToast('success', 'Product saved successfully!');
-    }, 1000);
-  }, [validate, showToast]);
+      router.refresh();
+    } catch (err) {
+      showToast('error', err instanceof Error ? err.message : 'Failed to save product');
+    } finally {
+      setSaving(false);
+    }
+  }, [validate, data, showToast, router]);
 
   if (loading) return <Skeleton />;
-  if (!data) return null;
+  if (!data) {
+    return (
+      <div className="rounded-xl border bg-card p-12 text-center shadow-sm">
+        <Package className="mx-auto h-10 w-10 text-muted-foreground" />
+        <h3 className="mt-3 text-sm font-semibold text-foreground">Product not found</h3>
+        <p className="mt-1 text-sm text-muted-foreground">This product may have been deleted or the link is invalid.</p>
+        <Link href="/products" className="mt-4 inline-flex items-center gap-2 text-sm text-primary hover:underline">
+          <ChevronLeft className="h-4 w-4" /> Back to Products
+        </Link>
+      </div>
+    );
+  }
 
   return (
     <div className="rounded-xl border bg-card shadow-sm">
@@ -909,7 +925,7 @@ function EditProductForm({ id }: { id: string }) {
 
         <div className="p-6">
           <TabPanel value="basic">
-            <BasicTab data={data} onChange={updateField} errors={errors} />
+            <BasicTab data={data} onChange={updateField} errors={errors} dbCategories={dbCategories} dbStores={dbStores} />
           </TabPanel>
           <TabPanel value="pricing">
             <PricingTab data={data} onChange={updateField} errors={errors} />

@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useCallback } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import {
   Save,
@@ -15,6 +15,7 @@ import { Tabs, TabList, Tab, TabPanel } from '@/components/ui/tabs';
 import { Input, Select, Textarea } from '@/components/ui/input';
 import { Toggle } from '@/components/ui/toggle';
 import { useToast } from '@/components/ui/toast';
+import { createClient } from '@/lib/supabase/client';
 
 interface NewProductData {
   name: string;
@@ -44,15 +45,6 @@ interface NewProductData {
   dietaryInfo: string[];
 }
 
-const categories = ['Bread', 'Pastry', 'Cake', 'Cookie', 'Beverage', 'Other'];
-const stores = [
-  { value: 'downtown-bakery', label: 'Downtown Bakery' },
-  { value: 'westside-wh', label: 'Westside Warehouse' },
-  { value: 'airport-kiosk', label: 'Airport Kiosk' },
-  { value: 'central-cafe', label: 'Central Cafe' },
-  { value: 'east-side-bakery', label: 'East Side Bakery' },
-  { value: 'mall-outlet', label: 'Mall Outlet' },
-];
 const gstRates = ['0%', '5%', '12%', '18%', '28%'];
 const units = ['pcs', 'kg', 'g', 'l', 'ml', 'pack', 'box', 'dozen'];
 const weightUnits = ['g', 'kg', 'lb', 'oz'];
@@ -91,10 +83,14 @@ function BasicTab({
   data,
   onChange,
   errors,
+  dbCategories,
+  dbStores,
 }: {
   data: NewProductData;
   onChange: (updates: Partial<NewProductData>) => void;
   errors: Record<string, string>;
+  dbCategories: { id: string; name: string }[];
+  dbStores: { slug: string; name: string }[];
 }) {
   const [tagInput, setTagInput] = useState('');
   const tags = data.tags ? data.tags.split(',').map((t) => t.trim()).filter(Boolean) : [];
@@ -136,8 +132,8 @@ function BasicTab({
           onChange={(e) => onChange({ category: e.target.value })}
         >
           <option value="">Select category</option>
-          {categories.map((c) => (
-            <option key={c} value={c}>{c}</option>
+          {dbCategories.map((c) => (
+            <option key={c.id} value={c.name}>{c.name}</option>
           ))}
         </Select>
         <div className="sm:col-span-2">
@@ -192,8 +188,8 @@ function BasicTab({
           onChange={(e) => onChange({ store: e.target.value })}
         >
           <option value="">All Stores</option>
-          {stores.map((s) => (
-            <option key={s.value} value={s.value}>{s.label}</option>
+          {dbStores.map((s) => (
+            <option key={s.slug} value={s.slug}>{s.name}</option>
           ))}
         </Select>
         <Input
@@ -480,7 +476,22 @@ function NewProductForm() {
   });
   const [saving, setSaving] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [dbCategories, setDbCategories] = useState<{ id: string; name: string }[]>([]);
+  const [dbStores, setDbStores] = useState<{ slug: string; name: string }[]>([]);
+  const [loading, setLoading] = useState(true);
   const { showToast } = useToast();
+
+  useEffect(() => {
+    const supabase = createClient();
+    Promise.all([
+      supabase.from('categories').select('id, name').is('deleted_at', null).order('name'),
+      supabase.from('stores').select('id, name, slug').is('deleted_at', null).order('name'),
+    ]).then(([catRes, storeRes]) => {
+      setDbCategories(catRes.data ?? []);
+      setDbStores(storeRes.data ?? []);
+      setLoading(false);
+    }).catch(() => setLoading(false));
+  }, []);
 
   const updateField = useCallback((updates: Partial<NewProductData>) => {
     setData((prev) => ({ ...prev, ...updates }));
@@ -499,15 +510,105 @@ function NewProductForm() {
     return Object.keys(errs).length === 0;
   }, [data]);
 
-  const handleSave = useCallback(() => {
+  const handleSave = useCallback(async () => {
     if (!validate()) return;
     setSaving(true);
-    setTimeout(() => {
-      setSaving(false);
+    try {
+      const supabase = createClient();
+      const slug = data.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
+
+      // Look up category_id by name
+      let categoryId: string | null = null;
+      if (data.category) {
+        const { data: catRow } = await supabase
+          .from('categories')
+          .select('id')
+          .eq('name', data.category)
+          .limit(1)
+          .single();
+        categoryId = catRow?.id ?? null;
+      }
+
+      // Look up store_id by slug
+      let storeId: string | null = null;
+      if (data.store) {
+        const { data: storeRow } = await supabase
+          .from('stores')
+          .select('id')
+          .eq('slug', data.store)
+          .limit(1)
+          .single();
+        storeId = storeRow?.id ?? null;
+      }
+
+      if (!storeId) {
+        showToast('error', 'Please select a valid store');
+        setSaving(false);
+        return;
+      }
+
+      const tagsArray = data.tags
+        ? data.tags.split(',').map((t) => t.trim()).filter(Boolean)
+        : [];
+
+      const { data: product, error } = await supabase
+        .from('products')
+        .insert({
+          name: data.name,
+          slug,
+          description: data.description || null,
+          store_id: storeId,
+          category_id: categoryId,
+          price: parseFloat(data.sellingPrice) || 0,
+          cost: parseFloat(data.costPrice) || null,
+          is_featured: data.featured,
+          sort_order: data.sortOrder,
+          sku: data.sku || null,
+          barcode: data.barcode || null,
+          gst_rate: parseFloat(data.gstRate) || 0,
+          hsn_code: data.hsnCode || null,
+          tax_inclusive: data.taxInclusive,
+          unit: data.unit || 'pcs',
+          weight: parseFloat(data.weight) || null,
+          weight_unit: data.weightUnit || 'g',
+          shelf_life_days: parseInt(data.shelfLife) || null,
+          min_order_qty: parseInt(data.minOrderQty) || 1,
+          max_order_qty: parseInt(data.maxOrderQty) || null,
+          preparation_time: parseInt(data.preparationTime) || null,
+          calorie_info: data.calorieInfo || null,
+          allergen_info: data.allergenInfo || null,
+          dietary_info: data.dietaryInfo.length > 0 ? data.dietaryInfo : null,
+          tags: tagsArray.length > 0 ? tagsArray : null,
+          is_active: true,
+        })
+        .select('id')
+        .single();
+
+      if (error) throw error;
+
       showToast('success', 'Product created successfully!');
       router.push('/products');
-    }, 1000);
-  }, [validate, showToast, router]);
+    } catch (err) {
+      showToast('error', err instanceof Error ? err.message : 'Failed to create product');
+    } finally {
+      setSaving(false);
+    }
+  }, [validate, data, showToast, router]);
+
+  if (loading) {
+    return (
+      <div className="animate-pulse space-y-6">
+        <div className="grid gap-6 sm:grid-cols-2">
+          {[1, 2, 3, 4].map((i) => (
+            <div key={i} className="space-y-2">
+              <div className="h-4 w-20 rounded bg-muted" />
+              <div className="h-10 w-full rounded-lg bg-muted" />
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="rounded-xl border bg-card shadow-sm">
@@ -530,7 +631,7 @@ function NewProductForm() {
 
         <div className="p-6">
           <TabPanel value="basic">
-            <BasicTab data={data} onChange={updateField} errors={errors} />
+            <BasicTab data={data} onChange={updateField} errors={errors} dbCategories={dbCategories} dbStores={dbStores} />
           </TabPanel>
           <TabPanel value="pricing">
             <PricingTab data={data} onChange={updateField} errors={errors} />

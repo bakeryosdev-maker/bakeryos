@@ -15,25 +15,16 @@ import {
   AlertTriangle,
 } from 'lucide-react';
 import { cn } from '@bakeryos/ui';
-import { Select } from '@/components/ui/input';
-import { useToast } from '@/components/ui/toast';
+import { createClient } from '@/lib/supabase/client';
 
 interface RecentBatch {
   id: string;
-  batchNo: string;
-  recipe: string;
-  store: string;
-  status: 'planned' | 'in_progress' | 'completed';
-  date: string;
+  batch_number: string;
+  recipe_name: string;
+  store_name: string;
+  status: 'planned' | 'in_progress' | 'completed' | 'cancelled';
+  production_date: string;
 }
-
-const recentBatches: RecentBatch[] = [
-  { id: '1', batchNo: 'BCH-26-00001', recipe: 'Sourdough Bread', store: 'Downtown Bakery', status: 'completed', date: '2026-06-20' },
-  { id: '2', batchNo: 'BCH-26-00002', recipe: 'Chocolate Croissant', store: 'East Side Bakery', status: 'completed', date: '2026-06-19' },
-  { id: '3', batchNo: 'BCH-26-00003', recipe: 'Whole Wheat Loaf', store: 'Central Cafe', status: 'in_progress', date: '2026-06-21' },
-  { id: '4', batchNo: 'BCH-26-00004', recipe: 'Blueberry Muffins', store: 'Mall Outlet', status: 'planned', date: '2026-06-22' },
-  { id: '5', batchNo: 'BCH-26-00005', recipe: 'Baguette', store: 'Downtown Bakery', status: 'in_progress', date: '2026-06-21' },
-];
 
 const statusColors: Record<string, string> = {
   planned: 'bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-400',
@@ -91,11 +82,58 @@ function Skeleton() {
 
 function ProductionDashboard() {
   const [loading, setLoading] = useState(true);
-  const { showToast } = useToast();
+  const [recentBatches, setRecentBatches] = useState<RecentBatch[]>([]);
+  const [stats, setStats] = useState({ activeBatches: 0, totalRecipes: 0, yieldThisMonth: 0, variances: 0 });
 
   useEffect(() => {
-    const timer = setTimeout(() => setLoading(false), 800);
-    return () => clearTimeout(timer);
+    const supabase = createClient();
+
+    async function fetchData() {
+      const [batchesRes, recipesRes, costsRes, variancesRes] = await Promise.all([
+        supabase
+          .from('production_batches')
+          .select('id, batch_number, status, production_date, recipe:recipes(name), store:stores(name)')
+          .is('deleted_at', null)
+          .order('created_at', { ascending: false })
+          .limit(10),
+        supabase
+          .from('recipes')
+          .select('id', { count: 'exact', head: true })
+          .is('deleted_at', null),
+        supabase
+          .from('production_batches')
+          .select('yield_quantity, quantity')
+          .is('deleted_at', null)
+          .gte('production_date', new Date(new Date().getFullYear(), new Date().getMonth(), 1).toISOString().split('T')[0]),
+        supabase
+          .from('production_variances')
+          .select('id', { count: 'exact', head: true })
+          .is('deleted_at', null),
+      ]);
+
+      const batches = (batchesRes.data ?? []).map((b: Record<string, unknown>) => ({
+        id: b.id as string,
+        batch_number: b.batch_number as string,
+        recipe_name: (b.recipe as Record<string, unknown> | null)?.name as string ?? '—',
+        store_name: (b.store as Record<string, unknown> | null)?.name as string ?? '—',
+        status: b.status as RecentBatch['status'],
+        production_date: b.production_date as string,
+      }));
+
+      const activeBatches = batches.filter((b) => b.status === 'in_progress' || b.status === 'planned').length;
+      const yieldThisMonth = (costsRes.data ?? []).reduce((sum: number, b: Record<string, unknown>) => sum + ((b.yield_quantity as number) ?? (b.quantity as number) ?? 0), 0);
+
+      setRecentBatches(batches);
+      setStats({
+        activeBatches,
+        totalRecipes: recipesRes.count ?? 0,
+        yieldThisMonth,
+        variances: variancesRes.count ?? 0,
+      });
+      setLoading(false);
+    }
+
+    fetchData();
   }, []);
 
   if (loading) return <Skeleton />;
@@ -103,10 +141,10 @@ function ProductionDashboard() {
   return (
     <div className="space-y-6">
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <StatCard icon={Layers} label="Active Batches" value="12" />
-        <StatCard icon={ChefHat} label="Total Recipes" value="45" />
-        <StatCard icon={Calendar} label="Batch Yield This Month" value="1,280 units" />
-        <StatCard icon={AlertTriangle} label="Variances" value="3" />
+        <StatCard icon={Layers} label="Active Batches" value={String(stats.activeBatches)} />
+        <StatCard icon={ChefHat} label="Total Recipes" value={String(stats.totalRecipes)} />
+        <StatCard icon={Calendar} label="Batch Yield This Month" value={`${stats.yieldThisMonth.toLocaleString()} units`} />
+        <StatCard icon={AlertTriangle} label="Variances" value={String(stats.variances)} />
       </div>
 
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
@@ -196,17 +234,22 @@ function ProductionDashboard() {
             <tbody className="divide-y divide-border">
               {recentBatches.map((batch) => (
                 <tr key={batch.id} className="transition-colors hover:bg-muted/30">
-                  <td className="whitespace-nowrap px-6 py-4 font-mono text-xs font-medium text-foreground">{batch.batchNo}</td>
-                  <td className="whitespace-nowrap px-6 py-4 text-foreground">{batch.recipe}</td>
-                  <td className="whitespace-nowrap px-6 py-4 text-muted-foreground">{batch.store}</td>
+                  <td className="whitespace-nowrap px-6 py-4 font-mono text-xs font-medium text-foreground">{batch.batch_number}</td>
+                  <td className="whitespace-nowrap px-6 py-4 text-foreground">{batch.recipe_name}</td>
+                  <td className="whitespace-nowrap px-6 py-4 text-muted-foreground">{batch.store_name}</td>
                   <td className="whitespace-nowrap px-6 py-4">
                     <span className={cn('inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium', statusColors[batch.status])}>
                       {statusLabels[batch.status]}
                     </span>
                   </td>
-                  <td className="whitespace-nowrap px-6 py-4 text-muted-foreground">{batch.date}</td>
+                  <td className="whitespace-nowrap px-6 py-4 text-muted-foreground">{batch.production_date}</td>
                 </tr>
               ))}
+              {recentBatches.length === 0 && (
+                <tr>
+                  <td colSpan={5} className="py-12 text-center text-muted-foreground">No batches found.</td>
+                </tr>
+              )}
             </tbody>
           </table>
         </div>

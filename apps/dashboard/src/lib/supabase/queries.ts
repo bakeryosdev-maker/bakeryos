@@ -1,4 +1,5 @@
 import { createClient } from './server';
+import { createClient as createSupabaseClient } from '@supabase/supabase-js';
 
 export async function getStores() {
   const supabase = createClient();
@@ -164,7 +165,7 @@ export async function getInventoryItems(storeId?: string) {
   const supabase = createClient();
   let query = supabase
     .from('inventory')
-    .select('*, product:products(id, name, sku, price), store:stores(id, name)')
+    .select('*, product:products(id, name, sku, price), master_item:master_inventory_items(id, code, name, unit, category), store:stores(id, name)')
     .is('deleted_at', null)
     .order('created_at', { ascending: false });
 
@@ -181,7 +182,7 @@ export async function getInventoryMovements(storeId?: string) {
   const supabase = createClient();
   let query = supabase
     .from('inventory_movements')
-    .select('*, product:products(id, name), store:stores(id, name)')
+    .select('*, product:products(id, name), inventory_id, store:stores(id, name)')
     .order('created_at', { ascending: false });
 
   if (storeId) {
@@ -277,6 +278,24 @@ export async function getCategories() {
     .select('*')
     .is('deleted_at', null)
     .order('sort_order');
+
+  if (error) throw error;
+  return data ?? [];
+}
+
+export async function getMasterInventoryItems() {
+  const supabase = createSupabaseClient(
+    process.env.NEXT_PUBLIC_SUPABASE_URL!,
+    process.env.SUPABASE_SERVICE_ROLE_KEY!,
+    { auth: { autoRefreshToken: false, persistSession: false } },
+  );
+  const { data, error } = await supabase
+    .from('master_inventory_items')
+    .select('*')
+    .is('deleted_at', null)
+    .eq('is_active', true)
+    .order('category')
+    .order('name');
 
   if (error) throw error;
   return data ?? [];
@@ -534,7 +553,7 @@ export async function getProductionStats() {
 
   const { data: batches, error } = await supabase
     .from('production_batches')
-    .select('status, quantity, yield_quantity')
+    .select('id, status, quantity, yield_quantity')
     .is('deleted_at', null)
     .eq('production_date', today);
 
@@ -550,7 +569,7 @@ export async function getProductionStats() {
   const { data: costs } = await supabase
     .from('production_costs')
     .select('total_cost')
-    .in('batch_id', all.map((_, i) => `placeholder`));
+    .in('batch_id', all.map((b) => b.id));
 
   const costsTotal = (costs ?? []).reduce((sum, c) => sum + (c.total_cost ?? 0), 0);
 
@@ -568,14 +587,27 @@ export async function getInventoryTransfers(storeId?: string) {
   const supabase = createClient();
   let query = supabase
     .from('inventory_transfers')
-    .select('*, from_store:stores!inventory_transfers_store_id_fkey(name), to_store:stores!inventory_transfers_destination_store_id_fkey(name)')
+    .select('*, from_store:stores!inventory_transfers_from_store_id_fkey(name), to_store:stores!inventory_transfers_to_store_id_fkey(name), items:inventory_transfer_items(id, quantity, unit, unit_cost, batch_number, inventory_id)')
+    .is('deleted_at', null)
     .order('created_at', { ascending: false });
 
   if (storeId) {
-    query = query.eq('store_id', storeId);
+    query = query.or('from_store_id.eq.' + storeId + ',to_store_id.eq.' + storeId);
   }
 
   const { data, error } = await query;
+  if (error) throw error;
+  return data ?? [];
+}
+
+export async function getInventoryItemsByIds(ids: string[]) {
+  if (ids.length === 0) return [];
+  const supabase = createClient();
+  const { data, error } = await supabase
+    .from('inventory')
+    .select('id, product:products(id, name), master_item:master_inventory_items(id, name)')
+    .in('id', ids)
+    .is('deleted_at', null);
   if (error) throw error;
   return data ?? [];
 }
@@ -584,7 +616,7 @@ export async function getInventoryCounts(storeId?: string) {
   const supabase = createClient();
   let query = supabase
     .from('inventory_counts')
-    .select('*, store:stores(id, name)')
+    .select('*, store:stores(id, name), count_items:inventory_count_items(id, variance, expected_quantity, counted_quantity)')
     .order('created_at', { ascending: false });
 
   if (storeId) {

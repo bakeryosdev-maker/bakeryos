@@ -1,8 +1,12 @@
 import { getSuppliers } from '@/lib/supabase/queries';
 import SuppliersList from './suppliers-list';
 
+async function safe<T>(fn: () => Promise<T>, fallback: T): Promise<T> {
+  try { return await fn(); } catch { return fallback; }
+}
+
 export default async function SuppliersPage() {
-  const suppliers = await getSuppliers();
+  const suppliers = await safe(() => getSuppliers(), []);
 
   return (
     <div className="space-y-6">

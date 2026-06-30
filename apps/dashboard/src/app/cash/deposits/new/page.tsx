@@ -1,16 +1,13 @@
 'use client';
 
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { Save, Loader2 } from 'lucide-react';
 import { cn } from '@bakeryos/ui';
 import { Input, Select, Textarea } from '@/components/ui/input';
 import { useToast } from '@/components/ui/toast';
-
-const sessions = [
-  { value: 'CSH-26-00001', label: 'CSH-26-00001 - Main Counter' },
-  { value: 'CSH-26-00002', label: 'CSH-26-00002 - Register 2' },
-];
+import { createClient } from '@/lib/supabase/client';
+import { createBankDeposit } from '@/lib/supabase/actions';
 
 interface FormData {
   session: string;
@@ -21,6 +18,8 @@ interface FormData {
   depositedBy: string;
   notes: string;
 }
+
+interface DbSession { id: string; session_number: string; register_name: string; }
 
 function NewDepositForm() {
   const router = useRouter();
@@ -36,6 +35,24 @@ function NewDepositForm() {
   const [saving, setSaving] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const { showToast } = useToast();
+  const [sessions, setSessions] = useState<DbSession[]>([]);
+
+  useEffect(() => {
+    const supabase = createClient();
+    async function fetchSessions() {
+      const { data } = await supabase
+        .from('cash_sessions')
+        .select('id, session_number, cash_registers(name)')
+        .eq('status', 'open')
+        .order('opened_at', { ascending: false });
+      setSessions((data ?? []).map((s: any) => ({
+        id: s.id,
+        session_number: s.session_number,
+        register_name: s.cash_registers?.name ?? '—',
+      })));
+    }
+    fetchSessions();
+  }, []);
 
   const updateField = useCallback((updates: Partial<FormData>) => {
     setData((prev) => ({ ...prev, ...updates }));
@@ -55,15 +72,26 @@ function NewDepositForm() {
     return Object.keys(errs).length === 0;
   }, [data]);
 
-  const handleSave = useCallback(() => {
+  const handleSave = useCallback(async () => {
     if (!validate()) return;
     setSaving(true);
-    setTimeout(() => {
-      setSaving(false);
+    try {
+      await createBankDeposit({
+        session_id: data.session,
+        bank_name: data.bankName,
+        account_number: data.accountNumber || undefined,
+        deposit_slip_number: data.depositSlipNumber || undefined,
+        deposited_by: data.depositedBy || undefined,
+        notes: data.notes || undefined,
+        amount: parseFloat(data.amount),
+      });
       showToast('success', 'Bank deposit recorded successfully!');
       router.push('/cash/deposits');
-    }, 1000);
-  }, [validate, showToast, router]);
+    } catch (err: any) {
+      showToast('error', err.message || 'Failed to save deposit');
+      setSaving(false);
+    }
+  }, [validate, data, showToast, router]);
 
   return (
     <div className="space-y-6">
@@ -82,7 +110,7 @@ function NewDepositForm() {
             >
               <option value="">Select an open session</option>
               {sessions.map((s) => (
-                <option key={s.value} value={s.value}>{s.label}</option>
+                <option key={s.id} value={s.id}>{s.session_number} - {s.register_name}</option>
               ))}
             </Select>
             <Input

@@ -10,18 +10,16 @@ import Link from 'next/link';
 import { cn } from '@bakeryos/ui';
 import { Tabs, TabList, Tab, TabPanel } from '@/components/ui/tabs';
 import { useToast } from '@/components/ui/toast';
+import { createClient } from '@/lib/supabase/client';
+import { markReconciliationStatus } from '@/lib/supabase/actions';
 
 interface StockItem {
   product: string;
-  opening: number;
-  received: number;
-  sales: number;
-  waste: number;
-  consumption: number;
-  freebies: number;
-  transfers: number;
-  expectedClosing: number;
-  actualClosing: number;
+  expected_quantity: number;
+  actual_quantity: number;
+  variance_quantity: number;
+  unit_cost: number;
+  variance_value: number;
 }
 
 interface CashDenomination {
@@ -47,152 +45,14 @@ interface Reconciliation {
   date: string;
   status: 'draft' | 'completed' | 'verified';
   healthScore: number;
-  openingStock: number;
-  receivedStock: number;
-  salesValue: number;
-  wasteValue: number;
-  consumptionValue: number;
-  freebiesValue: number;
-  transfersValue: number;
-  expectedClosing: number;
-  actualClosing: number;
-  stockVariance: number;
-  expectedCash: number;
-  actualCash: number;
-  cashVariance: number;
+  total_stock_value: number;
+  total_cash_expected: number;
+  total_cash_actual: number;
+  notes: string;
   stockItems: StockItem[];
   cashDenominations: CashDenomination[];
   analysis: RootCauseEntry[];
 }
-
-const mockReconciliations: Record<string, Reconciliation> = {
-  '1': {
-    id: '1',
-    storeName: 'Downtown Bakery',
-    date: new Date().toISOString().split('T')[0],
-    status: 'completed',
-    healthScore: 87,
-    openingStock: 15000,
-    receivedStock: 5000,
-    salesValue: 8500,
-    wasteValue: 320,
-    consumptionValue: 450,
-    freebiesValue: 180,
-    transfersValue: 600,
-    expectedClosing: 9950,
-    actualClosing: 9870,
-    stockVariance: -80,
-    expectedCash: 8500,
-    actualCash: 8420,
-    cashVariance: -80,
-    stockItems: [
-      { product: 'Sourdough Bread', opening: 20, received: 15, sales: 18, waste: 1, consumption: 2, freebies: 0, transfers: 2, expectedClosing: 12, actualClosing: 11 },
-      { product: 'Croissant', opening: 30, received: 20, sales: 28, waste: 2, consumption: 3, freebies: 1, transfers: 0, expectedClosing: 16, actualClosing: 15 },
-      { product: 'Baguette', opening: 15, received: 10, sales: 12, waste: 0, consumption: 1, freebies: 0, transfers: 3, expectedClosing: 9, actualClosing: 9 },
-      { product: 'Blueberry Muffin', opening: 25, received: 30, sales: 24, waste: 3, consumption: 2, freebies: 2, transfers: 0, expectedClosing: 24, actualClosing: 22 },
-      { product: 'Cinnamon Roll', opening: 18, received: 12, sales: 14, waste: 1, consumption: 1, freebies: 0, transfers: 2, expectedClosing: 12, actualClosing: 12 },
-    ],
-    cashDenominations: [
-      { denomination: '₹2000', count: 1, value: 2000 },
-      { denomination: '₹500', count: 5, value: 2500 },
-      { denomination: '₹200', count: 8, value: 1600 },
-      { denomination: '₹100', count: 12, value: 1200 },
-      { denomination: '₹50', count: 10, value: 500 },
-      { denomination: '₹20', count: 15, value: 300 },
-      { denomination: '₹10', count: 20, value: 200 },
-      { denomination: 'Coins', count: 45, value: 120 },
-    ],
-    analysis: [
-      {
-        id: 'a1', category: 'Stock Variance', issue: 'Sourdough shortage',
-        description: 'Expected 12 sourdough loaves but only 11 found. Possible miscount during afternoon rush.',
-        impact: 80, actionTaken: 'Reviewed CCTV footage', owner: 'Alice Johnson', status: 'Resolved',
-      },
-      {
-        id: 'a2', category: 'Cash Variance', issue: 'Cash register short by ₹80',
-        description: 'End-of-day cash count showed ₹80 less than expected based on sales records.',
-        impact: 80, actionTaken: 'Re-counted and verified', owner: 'Bob Martinez', status: 'Resolved',
-      },
-    ],
-  },
-  '2': {
-    id: '2',
-    storeName: 'Mall Kiosk',
-    date: new Date().toISOString().split('T')[0],
-    status: 'draft',
-    healthScore: 62,
-    openingStock: 8000,
-    receivedStock: 3000,
-    salesValue: 4200,
-    wasteValue: 150,
-    consumptionValue: 200,
-    freebiesValue: 80,
-    transfersValue: 300,
-    expectedClosing: 6070,
-    actualClosing: 0,
-    stockVariance: 0,
-    expectedCash: 4200,
-    actualCash: 0,
-    cashVariance: 0,
-    stockItems: [
-      { product: 'Chocolate Chip Cookie', opening: 40, received: 20, sales: 22, waste: 2, consumption: 1, freebies: 0, transfers: 0, expectedClosing: 35, actualClosing: 0 },
-      { product: 'Brownie', opening: 24, received: 12, sales: 15, waste: 0, consumption: 1, freebies: 0, transfers: 0, expectedClosing: 20, actualClosing: 0 },
-    ],
-    cashDenominations: [
-      { denomination: '₹500', count: 3, value: 1500 },
-      { denomination: '₹200', count: 5, value: 1000 },
-      { denomination: '₹100', count: 10, value: 1000 },
-      { denomination: '₹50', count: 8, value: 400 },
-      { denomination: '₹20', count: 10, value: 200 },
-      { denomination: '₹10', count: 15, value: 150 },
-    ],
-    analysis: [],
-  },
-  '3': {
-    id: '3',
-    storeName: 'Downtown Bakery',
-    date: new Date(Date.now() - 86400000).toISOString().split('T')[0],
-    status: 'verified',
-    healthScore: 94,
-    openingStock: 14000,
-    receivedStock: 6000,
-    salesValue: 9200,
-    wasteValue: 180,
-    consumptionValue: 300,
-    freebiesValue: 100,
-    transfersValue: 800,
-    expectedClosing: 9420,
-    actualClosing: 9410,
-    stockVariance: -10,
-    expectedCash: 9200,
-    actualCash: 9200,
-    cashVariance: 0,
-    stockItems: [
-      { product: 'Sourdough Bread', opening: 18, received: 20, sales: 20, waste: 0, consumption: 2, freebies: 0, transfers: 4, expectedClosing: 12, actualClosing: 12 },
-      { product: 'Croissant', opening: 28, received: 24, sales: 26, waste: 1, consumption: 2, freebies: 1, transfers: 2, expectedClosing: 20, actualClosing: 20 },
-      { product: 'Baguette', opening: 12, received: 15, sales: 14, waste: 0, consumption: 1, freebies: 0, transfers: 2, expectedClosing: 10, actualClosing: 10 },
-      { product: 'Apple Pie', opening: 6, received: 5, sales: 4, waste: 0, consumption: 1, freebies: 0, transfers: 1, expectedClosing: 5, actualClosing: 5 },
-      { product: 'Cupcake', opening: 36, received: 24, sales: 30, waste: 2, consumption: 2, freebies: 2, transfers: 0, expectedClosing: 24, actualClosing: 23 },
-    ],
-    cashDenominations: [
-      { denomination: '₹2000', count: 2, value: 4000 },
-      { denomination: '₹500', count: 4, value: 2000 },
-      { denomination: '₹200', count: 6, value: 1200 },
-      { denomination: '₹100', count: 10, value: 1000 },
-      { denomination: '₹50', count: 12, value: 600 },
-      { denomination: '₹20', count: 10, value: 200 },
-      { denomination: '₹10', count: 15, value: 150 },
-      { denomination: 'Coins', count: 30, value: 50 },
-    ],
-    analysis: [
-      {
-        id: 'a3', category: 'Waste', issue: 'Bread wasted due to power outage',
-        description: 'A 2-hour power outage caused the proofer to stop, ruining a batch of bread dough.',
-        impact: 180, actionTaken: 'Logged incident with facilities', owner: 'Carol Chen', status: 'Resolved',
-      },
-    ],
-  },
-};
 
 function StatusBadge({ status }: { status: string }) {
   const styles: Record<string, string> = {
@@ -242,85 +102,6 @@ function Skeleton() {
   );
 }
 
-function OverviewTab({ data }: { data: Reconciliation }) {
-  const varianceColor = (v: number) =>
-    v === 0 ? 'text-green-600' : v < 0 ? 'text-red-600' : 'text-yellow-600';
-
-  return (
-    <div className="space-y-8">
-      <div>
-        <h3 className="mb-4 text-sm font-semibold text-foreground">Stock Summary</h3>
-        <div className="grid gap-4 sm:grid-cols-2">
-          <div className="space-y-3 rounded-lg border bg-card p-4">
-            <div className="flex justify-between">
-              <span className="text-sm text-muted-foreground">Opening Stock</span>
-              <span className="font-medium text-foreground">₹{data.openingStock.toLocaleString()}</span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-sm text-muted-foreground">Received Stock</span>
-              <span className="font-medium text-foreground">+₹{data.receivedStock.toLocaleString()}</span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-sm text-muted-foreground">Sales Value</span>
-              <span className="font-medium text-foreground">-₹{data.salesValue.toLocaleString()}</span>
-            </div>
-          </div>
-          <div className="space-y-3 rounded-lg border bg-card p-4">
-            <div className="flex justify-between">
-              <span className="text-sm text-muted-foreground">Waste</span>
-              <span className="font-medium text-red-600">-₹{data.wasteValue.toLocaleString()}</span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-sm text-muted-foreground">Consumption</span>
-              <span className="font-medium text-orange-600">-₹{data.consumptionValue.toLocaleString()}</span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-sm text-muted-foreground">Freebies</span>
-              <span className="font-medium text-purple-600">-₹{data.freebiesValue.toLocaleString()}</span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-sm text-muted-foreground">Transfers</span>
-              <span className="font-medium text-blue-600">-₹{data.transfersValue.toLocaleString()}</span>
-            </div>
-          </div>
-        </div>
-        <div className="mt-4 grid gap-3 sm:grid-cols-3">
-          <div className="rounded-lg border bg-card p-3">
-            <p className="text-xs text-muted-foreground">Expected Closing</p>
-            <p className="text-lg font-semibold text-foreground">₹{data.expectedClosing.toLocaleString()}</p>
-          </div>
-          <div className="rounded-lg border bg-card p-3">
-            <p className="text-xs text-muted-foreground">Actual Closing</p>
-            <p className="text-lg font-semibold text-foreground">₹{data.actualClosing.toLocaleString()}</p>
-          </div>
-          <div className={cn('rounded-lg border bg-card p-3', varianceColor(data.stockVariance))}>
-            <p className="text-xs text-muted-foreground">Stock Variance</p>
-            <p className="text-lg font-semibold">{data.stockVariance >= 0 ? '+' : ''}₹{data.stockVariance.toLocaleString()}</p>
-          </div>
-        </div>
-      </div>
-
-      <div>
-        <h3 className="mb-4 text-sm font-semibold text-foreground">Cash Summary</h3>
-        <div className="grid gap-3 sm:grid-cols-3">
-          <div className="rounded-lg border bg-card p-3">
-            <p className="text-xs text-muted-foreground">Expected Cash</p>
-            <p className="text-lg font-semibold text-foreground">₹{data.expectedCash.toLocaleString()}</p>
-          </div>
-          <div className="rounded-lg border bg-card p-3">
-            <p className="text-xs text-muted-foreground">Actual Cash</p>
-            <p className="text-lg font-semibold text-foreground">₹{data.actualCash.toLocaleString()}</p>
-          </div>
-          <div className={cn('rounded-lg border bg-card p-3', varianceColor(data.cashVariance))}>
-            <p className="text-xs text-muted-foreground">Cash Variance</p>
-            <p className="text-lg font-semibold">{data.cashVariance >= 0 ? '+' : ''}₹{data.cashVariance.toLocaleString()}</p>
-          </div>
-        </div>
-      </div>
-    </div>
-  );
-}
-
 function StockItemsTab({ items }: { items: StockItem[] }) {
   const totalRow = (key: keyof StockItem) =>
     items.reduce((sum, item) => sum + (item[key] as number), 0);
@@ -331,34 +112,25 @@ function StockItemsTab({ items }: { items: StockItem[] }) {
         <thead>
           <tr className="border-b bg-muted/50 text-xs font-semibold uppercase text-muted-foreground">
             <th className="px-4 py-3">Product</th>
-            <th className="px-4 py-3 text-right">Opening</th>
-            <th className="px-4 py-3 text-right">Received</th>
-            <th className="px-4 py-3 text-right">Sales</th>
-            <th className="px-4 py-3 text-right">Waste</th>
-            <th className="px-4 py-3 text-right">Consumption</th>
-            <th className="px-4 py-3 text-right">Freebies</th>
-            <th className="px-4 py-3 text-right">Transfers</th>
-            <th className="px-4 py-3 text-right">Expected Closing</th>
-            <th className="px-4 py-3 text-right">Actual Closing</th>
+            <th className="px-4 py-3 text-right">Expected</th>
+            <th className="px-4 py-3 text-right">Actual</th>
+            <th className="px-4 py-3 text-right">Variance</th>
+            <th className="px-4 py-3 text-right">Unit Cost</th>
+            <th className="px-4 py-3 text-right">Variance Value</th>
           </tr>
         </thead>
         <tbody>
           {items.map((item, i) => (
             <tr key={i} className="border-b last:border-0 hover:bg-muted/30">
               <td className="px-4 py-3 font-medium text-foreground">{item.product}</td>
-              <td className="px-4 py-3 text-right text-foreground">{item.opening}</td>
-              <td className="px-4 py-3 text-right text-foreground">{item.received}</td>
-              <td className="px-4 py-3 text-right text-foreground">{item.sales}</td>
-              <td className="px-4 py-3 text-right text-red-600">{item.waste}</td>
-              <td className="px-4 py-3 text-right text-orange-600">{item.consumption}</td>
-              <td className="px-4 py-3 text-right text-purple-600">{item.freebies}</td>
-              <td className="px-4 py-3 text-right text-blue-600">{item.transfers}</td>
-              <td className="px-4 py-3 text-right text-foreground">{item.expectedClosing}</td>
-              <td className={cn(
-                'px-4 py-3 text-right font-medium',
-                item.actualClosing === item.expectedClosing ? 'text-green-600' : 'text-red-600',
-              )}>
-                {item.actualClosing}
+              <td className="px-4 py-3 text-right text-foreground">{item.expected_quantity}</td>
+              <td className="px-4 py-3 text-right text-foreground">{item.actual_quantity}</td>
+              <td className={cn('px-4 py-3 text-right font-medium', item.variance_quantity === 0 ? 'text-green-600' : 'text-red-600')}>
+                {item.variance_quantity >= 0 ? '+' : ''}{item.variance_quantity}
+              </td>
+              <td className="px-4 py-3 text-right text-foreground">₹{item.unit_cost.toLocaleString()}</td>
+              <td className={cn('px-4 py-3 text-right font-medium', item.variance_value === 0 ? 'text-green-600' : 'text-red-600')}>
+                ₹{item.variance_value.toLocaleString()}
               </td>
             </tr>
           ))}
@@ -366,54 +138,13 @@ function StockItemsTab({ items }: { items: StockItem[] }) {
         <tfoot>
           <tr className="border-t bg-muted/30 font-semibold">
             <td className="px-4 py-3 text-foreground">Total</td>
-            <td className="px-4 py-3 text-right text-foreground">{totalRow('opening')}</td>
-            <td className="px-4 py-3 text-right text-foreground">{totalRow('received')}</td>
-            <td className="px-4 py-3 text-right text-foreground">{totalRow('sales')}</td>
-            <td className="px-4 py-3 text-right text-red-600">{totalRow('waste')}</td>
-            <td className="px-4 py-3 text-right text-orange-600">{totalRow('consumption')}</td>
-            <td className="px-4 py-3 text-right text-purple-600">{totalRow('freebies')}</td>
-            <td className="px-4 py-3 text-right text-blue-600">{totalRow('transfers')}</td>
-            <td className="px-4 py-3 text-right text-foreground">{totalRow('expectedClosing')}</td>
-            <td className="px-4 py-3 text-right text-foreground">{totalRow('actualClosing')}</td>
+            <td className="px-4 py-3 text-right text-foreground">{totalRow('expected_quantity')}</td>
+            <td className="px-4 py-3 text-right text-foreground">{totalRow('actual_quantity')}</td>
+            <td className="px-4 py-3 text-right text-foreground">{totalRow('variance_quantity')}</td>
+            <td className="px-4 py-3 text-right text-foreground">-</td>
+            <td className="px-4 py-3 text-right text-foreground">₹{totalRow('variance_value').toLocaleString()}</td>
           </tr>
         </tfoot>
-      </table>
-    </div>
-  );
-}
-
-function WasteTab({ items }: { items: StockItem[] }) {
-  const filtered = items.filter((i) => i.waste > 0 || i.consumption > 0 || i.freebies > 0);
-
-  return (
-    <div className="overflow-x-auto rounded-lg border">
-      <table className="w-full text-left text-sm">
-        <thead>
-          <tr className="border-b bg-muted/50 text-xs font-semibold uppercase text-muted-foreground">
-            <th className="px-4 py-3">Product</th>
-            <th className="px-4 py-3 text-right">Waste</th>
-            <th className="px-4 py-3 text-right">Consumption</th>
-            <th className="px-4 py-3 text-right">Freebies</th>
-          </tr>
-        </thead>
-        <tbody>
-          {filtered.length === 0 ? (
-            <tr>
-              <td colSpan={4} className="px-4 py-8 text-center text-sm text-muted-foreground">
-                No waste, consumption, or freebies recorded.
-              </td>
-            </tr>
-          ) : (
-            filtered.map((item, i) => (
-              <tr key={i} className="border-b last:border-0 hover:bg-muted/30">
-                <td className="px-4 py-3 font-medium text-foreground">{item.product}</td>
-                <td className="px-4 py-3 text-right text-red-600">{item.waste || '-'}</td>
-                <td className="px-4 py-3 text-right text-orange-600">{item.consumption || '-'}</td>
-                <td className="px-4 py-3 text-right text-purple-600">{item.freebies || '-'}</td>
-              </tr>
-            ))
-          )}
-        </tbody>
       </table>
     </div>
   );
@@ -511,16 +242,95 @@ function ReconciliationDetail({ id }: { id: string }) {
   const { showToast } = useToast();
 
   useEffect(() => {
-    const timer = setTimeout(() => {
-      const rec = mockReconciliations[id];
-      if (rec) setData(rec);
-      setLoading(false);
-    }, 600);
-    return () => clearTimeout(timer);
-  }, [id]);
+    async function load() {
+      try {
+        const supabase = createClient();
+        const { data: rec } = await supabase
+          .from('daily_reconciliation')
+          .select('*')
+          .eq('id', id)
+          .single();
+        if (!rec) { setLoading(false); return; }
 
-  const handleAction = (action: string) => {
-    showToast('success', `${action} action triggered successfully!`);
+        const { data: store } = await supabase
+          .from('stores')
+          .select('name')
+          .eq('id', rec.store_id)
+          .maybeSingle();
+
+        const { data: stockItems } = await supabase
+          .from('reconciliation_stock_items')
+          .select('*')
+          .eq('reconciliation_id', id);
+
+        const { data: cashData } = await supabase
+          .from('reconciliation_cash')
+          .select('*')
+          .eq('reconciliation_id', id)
+          .maybeSingle();
+
+        const { data: analysisData } = await supabase
+          .from('root_cause_analyses')
+          .select('*')
+          .eq('reconciliation_id', id);
+
+        setData({
+          id: rec.id,
+          storeName: store?.name || 'Unknown Store',
+          date: rec.reconciliation_date,
+          status: rec.status || 'draft',
+          healthScore: rec.health_score || 0,
+          total_stock_value: rec.total_stock_value || 0,
+          total_cash_expected: rec.total_cash_expected || 0,
+          total_cash_actual: rec.total_cash_actual || 0,
+          notes: rec.notes || '',
+          stockItems: (stockItems || []).map((s) => ({
+            product: s.product_id || 'Unknown',
+            expected_quantity: s.expected_quantity || 0,
+            actual_quantity: s.actual_quantity || 0,
+            variance_quantity: s.variance_quantity || 0,
+            unit_cost: s.unit_cost || 0,
+            variance_value: s.variance_value || 0,
+          })),
+          cashDenominations: cashData?.denominations
+            ? (cashData.denominations as CashDenomination[])
+            : [],
+          analysis: (analysisData || []).map((a) => ({
+            id: a.id,
+            category: a.category || '',
+            issue: a.issue_description || '',
+            description: a.root_cause || '',
+            impact: a.impact_amount || 0,
+            actionTaken: a.action_taken || '',
+            owner: a.action_owner || '',
+            status: a.status || 'Open',
+          })),
+        });
+      } catch {
+        showToast('error', 'Failed to load reconciliation');
+      } finally {
+        setLoading(false);
+      }
+    }
+    load();
+  }, [id, showToast]);
+
+  const handleAction = async (action: string) => {
+    try {
+      if (action === 'Complete Reconciliation') {
+        await markReconciliationStatus(id, 'completed');
+        setData((prev) => prev ? { ...prev, status: 'completed' } : prev);
+      } else if (action === 'Verify') {
+        await markReconciliationStatus(id, 'verified');
+        setData((prev) => prev ? { ...prev, status: 'verified' } : prev);
+      } else if (action === 'Reopen') {
+        await markReconciliationStatus(id, 'draft');
+        setData((prev) => prev ? { ...prev, status: 'draft' } : prev);
+      }
+      showToast('success', `${action} action completed successfully!`);
+    } catch {
+      showToast('error', `Failed to ${action.toLowerCase()}`);
+    }
   };
 
   if (loading) return <Skeleton />;
@@ -536,6 +346,12 @@ function ReconciliationDetail({ id }: { id: string }) {
       </div>
     );
   }
+
+  const varianceColor = (v: number) =>
+    v === 0 ? 'text-green-600' : v < 0 ? 'text-red-600' : 'text-yellow-600';
+
+  const stockVariance = data.stockItems.reduce((s, i) => s + i.variance_value, 0);
+  const cashVariance = data.total_cash_actual - data.total_cash_expected;
 
   return (
     <div className="space-y-6">
@@ -569,7 +385,6 @@ function ReconciliationDetail({ id }: { id: string }) {
             {[
               { key: 'overview', label: 'Overview', icon: FileText },
               { key: 'stock', label: 'Stock Items', icon: BarChart3 },
-              { key: 'waste', label: 'Waste/Consumption/Freebies', icon: AlertTriangle },
               { key: 'cash', label: 'Cash', icon: Banknote },
               { key: 'analysis', label: 'Analysis', icon: CheckCircle },
             ].map((tab) => {
@@ -599,9 +414,47 @@ function ReconciliationDetail({ id }: { id: string }) {
           </div>
         </div>
         <div className="p-6">
-          {activeDetailTab === 'overview' && <OverviewTab data={data} />}
+          {activeDetailTab === 'overview' && (
+            <div className="space-y-8">
+              <div>
+                <h3 className="mb-4 text-sm font-semibold text-foreground">Stock Summary</h3>
+                <div className="grid gap-3 sm:grid-cols-3">
+                  <div className="rounded-lg border bg-card p-3">
+                    <p className="text-xs text-muted-foreground">Total Stock Value</p>
+                    <p className="text-lg font-semibold text-foreground">₹{data.total_stock_value.toLocaleString()}</p>
+                  </div>
+                  <div className={cn('rounded-lg border bg-card p-3', varianceColor(stockVariance))}>
+                    <p className="text-xs text-muted-foreground">Stock Variance</p>
+                    <p className="text-lg font-semibold">{stockVariance >= 0 ? '+' : ''}₹{stockVariance.toLocaleString()}</p>
+                  </div>
+                </div>
+              </div>
+              <div>
+                <h3 className="mb-4 text-sm font-semibold text-foreground">Cash Summary</h3>
+                <div className="grid gap-3 sm:grid-cols-3">
+                  <div className="rounded-lg border bg-card p-3">
+                    <p className="text-xs text-muted-foreground">Expected Cash</p>
+                    <p className="text-lg font-semibold text-foreground">₹{data.total_cash_expected.toLocaleString()}</p>
+                  </div>
+                  <div className="rounded-lg border bg-card p-3">
+                    <p className="text-xs text-muted-foreground">Actual Cash</p>
+                    <p className="text-lg font-semibold text-foreground">₹{data.total_cash_actual.toLocaleString()}</p>
+                  </div>
+                  <div className={cn('rounded-lg border bg-card p-3', varianceColor(cashVariance))}>
+                    <p className="text-xs text-muted-foreground">Cash Variance</p>
+                    <p className="text-lg font-semibold">{cashVariance >= 0 ? '+' : ''}₹{cashVariance.toLocaleString()}</p>
+                  </div>
+                </div>
+              </div>
+              {data.notes && (
+                <div>
+                  <h3 className="mb-2 text-sm font-semibold text-foreground">Notes</h3>
+                  <p className="text-sm text-muted-foreground">{data.notes}</p>
+                </div>
+              )}
+            </div>
+          )}
           {activeDetailTab === 'stock' && <StockItemsTab items={data.stockItems} />}
-          {activeDetailTab === 'waste' && <WasteTab items={data.stockItems} />}
           {activeDetailTab === 'cash' && <CashTab denominations={data.cashDenominations} />}
           {activeDetailTab === 'analysis' && <AnalysisTab analysis={data.analysis} />}
         </div>
@@ -617,12 +470,6 @@ function ReconciliationDetail({ id }: { id: string }) {
               >
                 <CheckCircle className="h-4 w-4" />
                 Complete Reconciliation
-              </button>
-              <button
-                onClick={() => handleAction('Delete')}
-                className="inline-flex items-center gap-2 rounded-lg border border-red-200 bg-red-50 px-5 py-2.5 text-sm font-medium text-red-700 shadow-sm transition-all hover:bg-red-100"
-              >
-                Delete
               </button>
             </>
           )}
@@ -665,5 +512,5 @@ function ReconciliationDetail({ id }: { id: string }) {
 }
 
 export default function ReconciliationDetailPage({ params }: { params: { id: string } }) {
-  return <ReconciliationDetail id={params.id}  />;
+  return <ReconciliationDetail id={params.id} />;
 }

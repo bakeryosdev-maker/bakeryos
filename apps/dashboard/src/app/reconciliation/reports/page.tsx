@@ -4,6 +4,7 @@ import { useState, useEffect } from 'react';
 import { Download, Printer, BarChart3, TrendingUp, ClipboardCheck, IndianRupee, CalendarDays } from 'lucide-react';
 import { cn } from '@bakeryos/ui';
 import { useToast } from '@/components/ui/toast';
+import { createClient } from '@/lib/supabase/client';
 
 interface ReportEntry {
   id: string;
@@ -14,26 +15,6 @@ interface ReportEntry {
   cashVariance: number;
   healthScore: number;
 }
-
-const mockReports: ReportEntry[] = [
-  { id: '1', store: 'Downtown Bakery', date: '2026-06-21', status: 'completed', stockVariance: -80, cashVariance: -80, healthScore: 87 },
-  { id: '2', store: 'Mall Kiosk', date: '2026-06-21', status: 'draft', stockVariance: 0, cashVariance: 0, healthScore: 62 },
-  { id: '3', store: 'Downtown Bakery', date: '2026-06-20', status: 'verified', stockVariance: -10, cashVariance: 0, healthScore: 94 },
-  { id: '4', store: 'Mall Kiosk', date: '2026-06-20', status: 'completed', stockVariance: -120, cashVariance: -50, healthScore: 71 },
-  { id: '5', store: 'Broadway Cafe', date: '2026-06-21', status: 'completed', stockVariance: -30, cashVariance: -10, healthScore: 91 },
-  { id: '6', store: 'Broadway Cafe', date: '2026-06-20', status: 'verified', stockVariance: -5, cashVariance: 0, healthScore: 96 },
-  { id: '7', store: 'Downtown Bakery', date: '2026-06-19', status: 'verified', stockVariance: -45, cashVariance: -20, healthScore: 88 },
-  { id: '8', store: 'Mall Kiosk', date: '2026-06-19', status: 'completed', stockVariance: -200, cashVariance: -100, healthScore: 55 },
-  { id: '9', store: 'Broadway Cafe', date: '2026-06-19', status: 'completed', stockVariance: -60, cashVariance: -30, healthScore: 82 },
-  { id: '10', store: 'Downtown Bakery', date: '2026-06-18', status: 'verified', stockVariance: 0, cashVariance: 0, healthScore: 98 },
-  { id: '11', store: 'Mall Kiosk', date: '2026-06-18', status: 'completed', stockVariance: -90, cashVariance: -40, healthScore: 68 },
-  { id: '12', store: 'Broadway Cafe', date: '2026-06-18', status: 'draft', stockVariance: 0, cashVariance: 0, healthScore: 45 },
-  { id: '13', store: 'Downtown Bakery', date: '2026-06-17', status: 'verified', stockVariance: -15, cashVariance: -5, healthScore: 92 },
-  { id: '14', store: 'Mall Kiosk', date: '2026-06-17', status: 'completed', stockVariance: -350, cashVariance: -150, healthScore: 48 },
-  { id: '15', store: 'Broadway Cafe', date: '2026-06-17', status: 'verified', stockVariance: -25, cashVariance: 0, healthScore: 93 },
-];
-
-const stores = ['All Stores', 'Downtown Bakery', 'Mall Kiosk', 'Broadway Cafe'];
 
 function StatusBadge({ status }: { status: string }) {
   const styles: Record<string, string> = {
@@ -68,17 +49,48 @@ function Skeleton() {
 
 function ReportsContent() {
   const [loading, setLoading] = useState(true);
-  const [reports] = useState<ReportEntry[]>(mockReports);
+  const [reports, setReports] = useState<ReportEntry[]>([]);
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
   const [selectedStore, setSelectedStore] = useState('All Stores');
   const [statusFilter, setStatusFilter] = useState('All');
+  const [storeOptions, setStoreOptions] = useState<string[]>(['All Stores']);
   const { showToast } = useToast();
 
   useEffect(() => {
-    const timer = setTimeout(() => setLoading(false), 700);
-    return () => clearTimeout(timer);
-  }, []);
+    async function load() {
+      try {
+        const supabase = createClient();
+        const { data: recs } = await supabase
+          .from('daily_reconciliation')
+          .select('*, stores(name)')
+          .order('reconciliation_date', { ascending: false });
+        if (recs) {
+          const storeNames = new Set<string>(['All Stores']);
+          const entries = recs.map((r) => {
+            const storeName = (r.stores as { name: string })?.name || 'Unknown';
+            storeNames.add(storeName);
+            return {
+              id: r.id,
+              store: storeName,
+              date: r.reconciliation_date,
+              status: (r.status || 'draft') as 'draft' | 'completed' | 'verified',
+              stockVariance: r.total_stock_value ? 0 : 0,
+              cashVariance: (r.total_cash_actual || 0) - (r.total_cash_expected || 0),
+              healthScore: r.health_score || 0,
+            };
+          });
+          setReports(entries);
+          setStoreOptions(Array.from(storeNames));
+        }
+      } catch {
+        showToast('error', 'Failed to load reports');
+      } finally {
+        setLoading(false);
+      }
+    }
+    load();
+  }, [showToast]);
 
   const filtered = reports.filter((r) => {
     if (fromDate && r.date < fromDate) return false;
@@ -180,7 +192,7 @@ function ReportsContent() {
           onChange={(e) => setSelectedStore(e.target.value)}
           className="h-9 rounded-lg border border-input bg-background px-3 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
         >
-          {stores.map((s) => (
+          {storeOptions.map((s) => (
             <option key={s} value={s}>{s}</option>
           ))}
         </select>

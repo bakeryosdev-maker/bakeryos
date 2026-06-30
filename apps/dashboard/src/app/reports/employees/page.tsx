@@ -18,6 +18,7 @@ import {
   exportToPDF,
 } from '@/lib/reports';
 import { useToast } from '@/components/ui/toast';
+import { createClient } from '@/lib/supabase/client';
 
 interface EmployeeSummary {
   name: string;
@@ -29,33 +30,12 @@ interface EmployeeSummary {
   hourlyRate: number;
 }
 
-const stores = [
+const storeOptions = [
   { value: 'downtown', label: 'Downtown Bakery' },
   { value: 'eastside', label: 'East Side Bakery' },
   { value: 'central', label: 'Central Cafe' },
   { value: 'mall', label: 'Mall Outlet' },
   { value: 'airport', label: 'Airport Kiosk' },
-];
-
-const departmentHours = [
-  { label: 'Baking', value: 480 },
-  { label: 'Sales', value: 320 },
-  { label: 'Management', value: 200 },
-  { label: 'Cleaning', value: 140 },
-  { label: 'Logistics', value: 100 },
-];
-
-const employees: EmployeeSummary[] = [
-  { name: 'Rajesh Kumar', store: 'Downtown Bakery', shifts: 22, hours: 176, avgHoursPerShift: 8.0, laborCost: 35200, hourlyRate: 200 },
-  { name: 'Priya Sharma', store: 'Downtown Bakery', shifts: 20, hours: 150, avgHoursPerShift: 7.5, laborCost: 30000, hourlyRate: 200 },
-  { name: 'Amit Patel', store: 'East Side Bakery', shifts: 18, hours: 135, avgHoursPerShift: 7.5, laborCost: 27000, hourlyRate: 200 },
-  { name: 'Sneha Reddy', store: 'Central Cafe', shifts: 24, hours: 168, avgHoursPerShift: 7.0, laborCost: 30240, hourlyRate: 180 },
-  { name: 'Vikram Singh', store: 'Mall Outlet', shifts: 16, hours: 120, avgHoursPerShift: 7.5, laborCost: 21600, hourlyRate: 180 },
-  { name: 'Ananya Gupta', store: 'Downtown Bakery', shifts: 20, hours: 140, avgHoursPerShift: 7.0, laborCost: 28000, hourlyRate: 200 },
-  { name: 'Ravi Verma', store: 'East Side Bakery', shifts: 14, hours: 105, avgHoursPerShift: 7.5, laborCost: 18900, hourlyRate: 180 },
-  { name: 'Deepa Iyer', store: 'Central Cafe', shifts: 22, hours: 154, avgHoursPerShift: 7.0, laborCost: 27720, hourlyRate: 180 },
-  { name: 'Karan Mehta', store: 'Airport Kiosk', shifts: 18, hours: 126, avgHoursPerShift: 7.0, laborCost: 22680, hourlyRate: 180 },
-  { name: 'Neha Joshi', store: 'Mall Outlet', shifts: 20, hours: 130, avgHoursPerShift: 6.5, laborCost: 23400, hourlyRate: 180 },
 ];
 
 function StatCard({ icon: Icon, label, value, color }: { icon: typeof Users; label: string; value: string; color?: string }) {
@@ -112,17 +92,58 @@ function EmployeeDashboard() {
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
   const [store, setStore] = useState('');
+  const [employees, setEmployees] = useState<EmployeeSummary[]>([]);
+  const [departmentHours, setDepartmentHours] = useState<{ label: string; value: number }[]>([]);
   const { showToast } = useToast();
 
   useEffect(() => {
-    const timer = setTimeout(() => setLoading(false), 800);
-    return () => clearTimeout(timer);
+    async function load() {
+      try {
+        const supabase = createClient();
+        const { data: empData } = await supabase
+          .from('employees')
+          .select('*, stores(name), employee_time_entries(clock_in, clock_out)');
+        if (empData) {
+          const emps = empData.map((e) => {
+            const entries = (e.employee_time_entries as { clock_in: string; clock_out: string }[]) || [];
+            let totalHours = 0;
+            entries.forEach((entry) => {
+              if (entry.clock_in && entry.clock_out) {
+                totalHours += (new Date(entry.clock_out).getTime() - new Date(entry.clock_in).getTime()) / (1000 * 60 * 60);
+              }
+            });
+            const shiftCount = entries.length || 0;
+            return {
+              name: e.employee_code || 'Unknown',
+              store: (e.stores as { name: string })?.name || 'Unknown',
+              shifts: shiftCount,
+              hours: Math.round(totalHours * 10) / 10,
+              avgHoursPerShift: shiftCount > 0 ? Math.round((totalHours / shiftCount) * 10) / 10 : 0,
+              laborCost: Math.round(totalHours * (e.hourly_rate || 0)),
+              hourlyRate: e.hourly_rate || 0,
+            };
+          });
+          setEmployees(emps);
+          const totalHours = emps.reduce((s, e) => s + e.hours, 0);
+          setDepartmentHours([
+            { label: 'Total', value: Math.round(totalHours) },
+          ]);
+        }
+      } catch {
+        // silent
+      } finally {
+        setLoading(false);
+      }
+    }
+    load();
   }, []);
 
-  const totalEmployees = 24;
-  const totalHours = 1240;
-  const avgShiftLength = 7.2;
-  const laborCost = 248000;
+  const totalEmployees = employees.length;
+  const totalHours = employees.reduce((s, e) => s + e.hours, 0);
+  const avgShiftLength = employees.length > 0
+    ? employees.reduce((s, e) => s + e.avgHoursPerShift, 0) / employees.length
+    : 0;
+  const laborCost = employees.reduce((s, e) => s + e.laborCost, 0);
 
   const handleExportCSV = () => {
     const headers = ['Name', 'Store', 'Shifts', 'Hours', 'Avg Hours/Shift', 'Labor Cost', 'Hourly Rate'];
@@ -139,9 +160,9 @@ function EmployeeDashboard() {
   return (
     <div className="space-y-6">
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <StatCard icon={Users} label="Total Employees" value="24" />
-        <StatCard icon={Clock} label="Total Hours" value="1,240" color="text-blue-600 dark:text-blue-400" />
-        <StatCard icon={Timer} label="Avg Shift Length" value="7.2h" color="text-amber-600 dark:text-amber-400" />
+        <StatCard icon={Users} label="Total Employees" value={String(totalEmployees)} />
+        <StatCard icon={Clock} label="Total Hours" value={totalHours.toLocaleString()} color="text-blue-600 dark:text-blue-400" />
+        <StatCard icon={Timer} label="Avg Shift Length" value={`${avgShiftLength.toFixed(1)}h`} color="text-amber-600 dark:text-amber-400" />
         <StatCard icon={IndianRupee} label="Labor Cost" value={formatCurrency(laborCost)} color="text-green-600 dark:text-green-400" />
       </div>
 
@@ -152,13 +173,15 @@ function EmployeeDashboard() {
         onToChange={setTo}
         store={store}
         onStoreChange={setStore}
-        stores={stores}
+        stores={storeOptions}
       />
 
-      <div className="rounded-xl border bg-card p-6 shadow-sm">
-        <h2 className="mb-4 text-lg font-semibold text-foreground">Hours by Department</h2>
-        <BarChart data={departmentHours} height={220} color="bg-blue-500" />
-      </div>
+      {departmentHours.length > 0 && departmentHours.some((d) => d.value > 0) && (
+        <div className="rounded-xl border bg-card p-6 shadow-sm">
+          <h2 className="mb-4 text-lg font-semibold text-foreground">Hours by Employee</h2>
+          <BarChart data={departmentHours} height={220} color="bg-blue-500" />
+        </div>
+      )}
 
       <div className="rounded-xl border bg-card shadow-sm">
         <div className="flex items-center justify-between border-b border-border px-6 py-4">

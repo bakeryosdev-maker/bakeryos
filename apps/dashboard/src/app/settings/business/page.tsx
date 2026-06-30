@@ -14,6 +14,10 @@ import { Tabs, TabList, Tab, TabPanel } from '@/components/ui/tabs';
 import { Input, Select, Textarea } from '@/components/ui/input';
 import { Toggle } from '@/components/ui/toggle';
 import { useToast } from '@/components/ui/toast';
+import { createClient } from '@/lib/supabase/client';
+import { updateOrganization } from '@/lib/supabase/actions';
+
+const ORG_ID = 'e78d52bb-7fe8-4a1d-be34-d4a11cc3428f';
 
 interface BusinessData {
   businessName: string;
@@ -38,30 +42,6 @@ interface BusinessData {
   autoReorder: boolean;
   dailySummary: boolean;
 }
-
-const mockData: BusinessData = {
-  businessName: 'Downtown Bakery',
-  legalName: 'Downtown Bakery Private Limited',
-  gstin: '29ABCDE1234F1Z5',
-  pan: 'AAAAA1234X',
-  address: '123 Baker Street\nNew York, NY 10001\nUnited States',
-  phone: '+1 (212) 555-0101',
-  email: 'hello@downtownbakery.com',
-  website: 'https://downtownbakery.com',
-  logoUrl: '',
-  defaultCurrency: 'USD',
-  financialYearStart: 'january',
-  timezone: 'America/New_York',
-  dateFormat: 'MM/DD/YYYY',
-  timeFormat: '12h',
-  defaultTaxRate: 8.5,
-  defaultDiscount: 0,
-  lowStockAlerts: true,
-  orderConfirmationSms: true,
-  emailNotifications: true,
-  autoReorder: false,
-  dailySummary: true,
-};
 
 const timezones = [
   'UTC',
@@ -346,12 +326,48 @@ function BusinessSettingsContent() {
   const { showToast } = useToast();
 
   useEffect(() => {
-    const timer = setTimeout(() => {
-      setData(mockData);
-      setLoaded(true);
-    }, 800);
-    return () => clearTimeout(timer);
-  }, []);
+    async function load() {
+      try {
+        const supabase = createClient();
+        const { data: org } = await supabase
+          .from('organizations')
+          .select('*')
+          .eq('id', ORG_ID)
+          .single();
+        if (org) {
+          const settings = (org.settings as Record<string, unknown>) || {};
+          setData({
+            businessName: org.name || '',
+            legalName: org.name || '',
+            gstin: org.gst_number || '',
+            pan: org.pan_number || '',
+            address: org.address || '',
+            phone: org.phone || '',
+            email: org.email || '',
+            website: org.website || '',
+            logoUrl: org.logo_url || '',
+            defaultCurrency: org.currency || 'INR',
+            financialYearStart: org.financial_year_start || 'january',
+            timezone: org.timezone || 'Asia/Kolkata',
+            dateFormat: org.date_format || 'DD/MM/YYYY',
+            timeFormat: org.time_format || '12h',
+            defaultTaxRate: org.default_tax_rate || 0,
+            defaultDiscount: org.default_discount || 0,
+            lowStockAlerts: (settings.lowStockAlerts as boolean) ?? true,
+            orderConfirmationSms: (settings.orderConfirmationSms as boolean) ?? true,
+            emailNotifications: (settings.emailNotifications as boolean) ?? true,
+            autoReorder: (settings.autoReorder as boolean) ?? false,
+            dailySummary: (settings.dailySummary as boolean) ?? true,
+          });
+        }
+      } catch {
+        showToast('error', 'Failed to load business settings');
+      } finally {
+        setLoaded(true);
+      }
+    }
+    load();
+  }, [showToast]);
 
   const updateField = useCallback((updates: Partial<BusinessData>) => {
     setData((prev) => (prev ? { ...prev, ...updates } : prev));
@@ -375,14 +391,41 @@ function BusinessSettingsContent() {
     return Object.keys(errs).length === 0;
   }, [data]);
 
-  const handleSave = useCallback(() => {
+  const handleSave = useCallback(async () => {
     if (!validate()) return;
     setSaving(true);
-    setTimeout(() => {
-      setSaving(false);
+    try {
+      await updateOrganization(ORG_ID, {
+        name: data!.businessName,
+        phone: data!.phone,
+        email: data!.email,
+        website: data!.website,
+        address: data!.address,
+        logo_url: data!.logoUrl,
+        gst_number: data!.gstin,
+        pan_number: data!.pan,
+        timezone: data!.timezone,
+        currency: data!.defaultCurrency,
+        date_format: data!.dateFormat,
+        time_format: data!.timeFormat,
+        financial_year_start: data!.financialYearStart,
+        default_tax_rate: data!.defaultTaxRate,
+        default_discount: data!.defaultDiscount,
+        settings: {
+          lowStockAlerts: data!.lowStockAlerts,
+          orderConfirmationSms: data!.orderConfirmationSms,
+          emailNotifications: data!.emailNotifications,
+          autoReorder: data!.autoReorder,
+          dailySummary: data!.dailySummary,
+        },
+      });
       showToast('success', 'Business settings saved successfully!');
-    }, 1000);
-  }, [validate, showToast]);
+    } catch {
+      showToast('error', 'Failed to save business settings');
+    } finally {
+      setSaving(false);
+    }
+  }, [validate, data, showToast]);
 
   if (!loaded || !data) {
     return (

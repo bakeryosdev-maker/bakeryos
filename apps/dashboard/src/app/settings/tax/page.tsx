@@ -7,6 +7,10 @@ import {
 import Link from 'next/link';
 import { useToast } from '@/components/ui/toast';
 import { cn } from '@bakeryos/ui';
+import { createClient } from '@/lib/supabase/client';
+import { upsertTaxRate, toggleTaxRateActive, setDefaultTaxRate } from '@/lib/supabase/actions';
+
+const ORG_ID = 'e78d52bb-7fe8-4a1d-be34-d4a11cc3428f';
 
 type TaxType = 'GST' | 'VAT' | 'Service Tax' | 'Customs';
 
@@ -44,14 +48,6 @@ const emptyForm: FormData = {
   effectiveTo: '',
 };
 
-const mockData: TaxRate[] = [
-  { id: '1', name: 'CGST', code: 'CGST', rate: 9, type: 'GST', isDefault: false, isActive: true, effectiveFrom: '2023-07-01', effectiveTo: '' },
-  { id: '2', name: 'SGST', code: 'SGST', rate: 9, type: 'GST', isDefault: false, isActive: true, effectiveFrom: '2023-07-01', effectiveTo: '' },
-  { id: '3', name: 'IGST', code: 'IGST', rate: 18, type: 'GST', isDefault: true, isActive: true, effectiveFrom: '2023-07-01', effectiveTo: '' },
-  { id: '4', name: 'GST 5%', code: 'GST5', rate: 5, type: 'GST', isDefault: false, isActive: true, effectiveFrom: '2023-07-01', effectiveTo: '' },
-  { id: '5', name: 'VAT', code: 'VAT', rate: 12.5, type: 'VAT', isDefault: false, isActive: false, effectiveFrom: '2020-04-01', effectiveTo: '2023-06-30' },
-];
-
 const typeBadge: Record<TaxType, { bg: string; text: string }> = {
   GST: { bg: 'bg-green-100 dark:bg-green-900/30', text: 'text-green-700 dark:text-green-400' },
   VAT: { bg: 'bg-blue-100 dark:bg-blue-900/30', text: 'text-blue-700 dark:text-blue-400' },
@@ -77,7 +73,7 @@ function SkeletonTax() {
 
 function TaxContent() {
   const [loaded, setLoaded] = useState(false);
-  const [taxRates, setTaxRates] = useState<TaxRate[]>(mockData);
+  const [taxRates, setTaxRates] = useState<TaxRate[]>([]);
   const [modalOpen, setModalOpen] = useState(false);
   const [formMode, setFormMode] = useState<FormMode>('add');
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -85,9 +81,35 @@ function TaxContent() {
   const { showToast } = useToast();
 
   useEffect(() => {
-    const timer = setTimeout(() => setLoaded(true), 800);
-    return () => clearTimeout(timer);
-  }, []);
+    async function load() {
+      try {
+        const supabase = createClient();
+        const { data } = await supabase
+          .from('tax_rates')
+          .select('*')
+          .eq('organization_id', ORG_ID)
+          .order('created_at', { ascending: false });
+        if (data) {
+          setTaxRates(data.map((t) => ({
+            id: t.id,
+            name: t.name,
+            code: t.code,
+            rate: t.rate,
+            type: (t.type as TaxType) || 'GST',
+            isDefault: t.is_default,
+            isActive: t.is_active,
+            effectiveFrom: t.effective_from || '',
+            effectiveTo: t.effective_to || '',
+          })));
+        }
+      } catch {
+        showToast('error', 'Failed to load tax rates');
+      } finally {
+        setLoaded(true);
+      }
+    }
+    load();
+  }, [showToast]);
 
   const activeCount = taxRates.filter((t) => t.isActive).length;
   const defaultRate = taxRates.find((t) => t.isDefault);
@@ -114,66 +136,70 @@ function TaxContent() {
     setModalOpen(true);
   };
 
-  const handleSave = () => {
+  const handleSave = async () => {
     if (!formData.name || !formData.code || !formData.rate || !formData.effectiveFrom) {
       showToast('error', 'Please fill in all required fields');
       return;
     }
-
-    if (formMode === 'add') {
-      const newTax: TaxRate = {
-        id: crypto.randomUUID(),
+    try {
+      if (formData.isDefault) {
+        await setDefaultTaxRate(ORG_ID, editingId || '');
+      }
+      await upsertTaxRate({
+        id: editingId || undefined,
+        organization_id: ORG_ID,
         name: formData.name,
         code: formData.code,
         rate: Number(formData.rate),
         type: formData.type,
-        isDefault: formData.isDefault,
-        isActive: true,
-        effectiveFrom: formData.effectiveFrom,
-        effectiveTo: formData.effectiveTo,
-      };
-      if (formData.isDefault) {
-        setTaxRates((prev) => prev.map((t) => ({ ...t, isDefault: false })));
+        is_default: formData.isDefault,
+        effective_from: formData.effectiveFrom,
+        effective_to: formData.effectiveTo || undefined,
+      });
+      const supabase = createClient();
+      const { data } = await supabase
+        .from('tax_rates')
+        .select('*')
+        .eq('organization_id', ORG_ID)
+        .order('created_at', { ascending: false });
+      if (data) {
+        setTaxRates(data.map((t) => ({
+          id: t.id,
+          name: t.name,
+          code: t.code,
+          rate: t.rate,
+          type: (t.type as TaxType) || 'GST',
+          isDefault: t.is_default,
+          isActive: t.is_active,
+          effectiveFrom: t.effective_from || '',
+          effectiveTo: t.effective_to || '',
+        })));
       }
-      setTaxRates((prev) => [...prev, newTax]);
-      showToast('success', 'Tax rate added successfully');
-    } else {
-      if (formData.isDefault) {
-        setTaxRates((prev) => prev.map((t) => ({ ...t, isDefault: t.id === editingId ? true : false })));
-      }
-      setTaxRates((prev) =>
-        prev.map((t) =>
-          t.id === editingId
-            ? {
-                ...t,
-                name: formData.name,
-                code: formData.code,
-                rate: Number(formData.rate),
-                type: formData.type,
-                isDefault: formData.isDefault,
-                effectiveFrom: formData.effectiveFrom,
-                effectiveTo: formData.effectiveTo,
-              }
-            : formData.isDefault ? { ...t, isDefault: false } : t,
-        ),
-      );
-      showToast('success', 'Tax rate updated successfully');
+      showToast('success', formMode === 'add' ? 'Tax rate added successfully' : 'Tax rate updated successfully');
+      setModalOpen(false);
+    } catch {
+      showToast('error', 'Failed to save tax rate');
     }
-    setModalOpen(false);
   };
 
-  const toggleActive = (id: string) => {
-    setTaxRates((prev) =>
-      prev.map((t) => (t.id === id ? { ...t, isActive: !t.isActive } : t)),
-    );
-    showToast('info', 'Tax rate status updated');
+  const toggleActive = async (id: string) => {
+    const tax = taxRates.find((t) => t.id === id);
+    if (!tax) return;
+    try {
+      await toggleTaxRateActive(id, !tax.isActive);
+      setTaxRates((prev) =>
+        prev.map((t) => (t.id === id ? { ...t, isActive: !t.isActive } : t)),
+      );
+      showToast('info', 'Tax rate status updated');
+    } catch {
+      showToast('error', 'Failed to update tax rate status');
+    }
   };
 
   if (!loaded) return <SkeletonTax />;
 
   return (
     <div className="space-y-6">
-      {/* Breadcrumb */}
       <nav className="flex items-center gap-1.5 text-sm text-muted-foreground">
         <Link href="/" className="transition-colors hover:text-foreground">Dashboard</Link>
         <ChevronRight className="h-3.5 w-3.5" />
@@ -182,7 +208,6 @@ function TaxContent() {
         <span className="text-foreground">Tax</span>
       </nav>
 
-      {/* Summary Cards */}
       <div className="grid gap-4 sm:grid-cols-3">
         <div className="rounded-xl border bg-card p-5">
           <div className="flex items-center gap-3">
@@ -221,7 +246,6 @@ function TaxContent() {
         </div>
       </div>
 
-      {/* Add Button */}
       <div className="flex items-center justify-between">
         <div className="relative">
           <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
@@ -240,7 +264,6 @@ function TaxContent() {
         </button>
       </div>
 
-      {/* Table */}
       <div className="overflow-hidden rounded-xl border bg-card">
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
@@ -317,7 +340,6 @@ function TaxContent() {
         )}
       </div>
 
-      {/* Modal */}
       {modalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
           <div className="w-full max-w-lg rounded-xl border bg-card p-6 shadow-xl">

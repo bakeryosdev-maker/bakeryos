@@ -7,28 +7,19 @@ import {
   Search,
 } from 'lucide-react';
 import { cn } from '@bakeryos/ui';
+import { createClient } from '@/lib/supabase/client';
+
 interface BatchData {
   id: string;
-  batchNumber: string;
-  recipeName: string;
-  storeName: string;
+  batch_number: string;
+  recipe_name: string;
+  store_name: string;
   quantity: number;
-  yieldQuantity: number;
-  yieldUnit: string;
+  yield_quantity: number | null;
+  yield_unit: string;
   status: 'planned' | 'in_progress' | 'completed' | 'cancelled';
-  productionDate: string;
+  production_date: string;
 }
-
-const batches: BatchData[] = [
-  { id: '1', batchNumber: 'BCH-26-00001', recipeName: 'Sourdough Bread', storeName: 'Downtown Bakery', quantity: 50, yieldQuantity: 48, yieldUnit: 'loaves', status: 'completed', productionDate: '2026-06-20' },
-  { id: '2', batchNumber: 'BCH-26-00002', recipeName: 'Butter Croissants', storeName: 'Mall Kiosk', quantity: 100, yieldQuantity: 95, yieldUnit: 'pcs', status: 'completed', productionDate: '2026-06-19' },
-  { id: '3', batchNumber: 'BCH-26-00003', recipeName: 'Chocolate Cake', storeName: 'Warehouse', quantity: 20, yieldQuantity: 20, yieldUnit: 'unit', status: 'in_progress', productionDate: '2026-06-21' },
-  { id: '4', batchNumber: 'BCH-26-00004', recipeName: 'Sourdough Bread', storeName: 'Mall Kiosk', quantity: 30, yieldQuantity: 30, yieldUnit: 'loaves', status: 'planned', productionDate: '2026-06-22' },
-  { id: '5', batchNumber: 'BCH-26-00005', recipeName: 'Butter Croissants', storeName: 'Downtown Bakery', quantity: 60, yieldQuantity: 58, yieldUnit: 'pcs', status: 'in_progress', productionDate: '2026-06-21' },
-  { id: '6', batchNumber: 'BCH-26-00006', recipeName: 'Chocolate Cake', storeName: 'Downtown Bakery', quantity: 15, yieldQuantity: 15, yieldUnit: 'unit', status: 'planned', productionDate: '2026-06-23' },
-  { id: '7', batchNumber: 'BCH-26-00007', recipeName: 'Sourdough Bread', storeName: 'Warehouse', quantity: 80, yieldQuantity: 75, yieldUnit: 'loaves', status: 'completed', productionDate: '2026-06-18' },
-  { id: '8', batchNumber: 'BCH-26-00008', recipeName: 'Butter Croissants', storeName: 'Warehouse', quantity: 120, yieldQuantity: 0, yieldUnit: 'pcs', status: 'cancelled', productionDate: '2026-06-17' },
-];
 
 const statuses = ['All', 'Planned', 'In Progress', 'Completed', 'Cancelled'];
 
@@ -76,20 +67,43 @@ function Skeleton() {
 
 function BatchesPage() {
   const [loading, setLoading] = useState(true);
+  const [batches, setBatches] = useState<BatchData[]>([]);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('All');
 
   useEffect(() => {
-    const timer = setTimeout(() => setLoading(false), 800);
-    return () => clearTimeout(timer);
+    const supabase = createClient();
+    async function fetchBatches() {
+      const { data, error } = await supabase
+        .from('production_batches')
+        .select('id, batch_number, quantity, yield_quantity, yield_unit, status, production_date, recipe:recipes(name), store:stores(name)')
+        .is('deleted_at', null)
+        .order('created_at', { ascending: false });
+
+      if (!error && data) {
+        setBatches(data.map((b: Record<string, unknown>) => ({
+          id: b.id as string,
+          batch_number: b.batch_number as string,
+          recipe_name: (b.recipe as Record<string, unknown> | null)?.name as string ?? '—',
+          store_name: (b.store as Record<string, unknown> | null)?.name as string ?? '—',
+          quantity: b.quantity as number,
+          yield_quantity: b.yield_quantity as number | null,
+          yield_unit: b.yield_unit as string,
+          status: b.status as BatchData['status'],
+          production_date: b.production_date as string,
+        })));
+      }
+      setLoading(false);
+    }
+    fetchBatches();
   }, []);
 
   const filtered = batches.filter((b) => {
     const q = search.toLowerCase();
     const matchSearch =
       !search ||
-      b.batchNumber.toLowerCase().includes(q) ||
-      b.recipeName.toLowerCase().includes(q);
+      b.batch_number.toLowerCase().includes(q) ||
+      b.recipe_name.toLowerCase().includes(q);
     const matchStatus =
       statusFilter === 'All' ||
       b.status === statusFilter.toLowerCase().replace(' ', '_');
@@ -151,15 +165,15 @@ function BatchesPage() {
             {filtered.map((batch) => (
               <tr key={batch.id} className="transition-colors hover:bg-muted/30">
                 <td className="whitespace-nowrap px-4 py-3">
-                  <span className="font-mono text-sm font-medium text-foreground">{batch.batchNumber}</span>
+                  <span className="font-mono text-sm font-medium text-foreground">{batch.batch_number}</span>
                 </td>
-                <td className="whitespace-nowrap px-4 py-3 text-sm text-foreground">{batch.recipeName}</td>
-                <td className="whitespace-nowrap px-4 py-3 text-sm text-muted-foreground">{batch.storeName}</td>
+                <td className="whitespace-nowrap px-4 py-3 text-sm text-foreground">{batch.recipe_name}</td>
+                <td className="whitespace-nowrap px-4 py-3 text-sm text-muted-foreground">{batch.store_name}</td>
                 <td className="whitespace-nowrap px-4 py-3 text-right text-sm tabular-nums text-foreground">{batch.quantity}</td>
                 <td className="whitespace-nowrap px-4 py-3 text-right text-sm tabular-nums text-foreground">
-                  {batch.status === 'cancelled' ? '—' : `${batch.yieldQuantity} ${batch.yieldUnit}`}
+                  {batch.status === 'cancelled' ? '—' : `${batch.yield_quantity ?? 0} ${batch.yield_unit}`}
                 </td>
-                <td className="whitespace-nowrap px-4 py-3 text-sm text-muted-foreground">{batch.productionDate}</td>
+                <td className="whitespace-nowrap px-4 py-3 text-sm text-muted-foreground">{batch.production_date}</td>
                 <td className="whitespace-nowrap px-4 py-3">
                   <span className={cn('inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium', statusColors[batch.status])}>
                     {statusLabels[batch.status]}

@@ -15,6 +15,10 @@ import { Tabs, TabList, Tab, TabPanel } from '@/components/ui/tabs';
 import { Input, Select, Textarea } from '@/components/ui/input';
 import { Toggle } from '@/components/ui/toggle';
 import { useToast } from '@/components/ui/toast';
+import { createClient } from '@/lib/supabase/client';
+import { updateOrganization } from '@/lib/supabase/actions';
+
+const ORG_ID = 'e78d52bb-7fe8-4a1d-be34-d4a11cc3428f';
 
 interface OrganizationData {
   name: string;
@@ -41,32 +45,6 @@ interface OrganizationData {
   enableLoyaltyProgram: boolean;
   orderConfirmationSms: boolean;
 }
-
-const mockData: OrganizationData = {
-  name: 'BakeryOS',
-  businessName: 'BakeryOS Private Limited',
-  slug: 'bakeryos',
-  logo: null,
-  phone: '+1 (555) 123-4567',
-  email: 'hello@bakeryos.com',
-  website: 'https://bakeryos.com',
-  address: '123 Baker Street, Suite 100\nNew York, NY 10001\nUnited States',
-  gstNumber: '22AAAAA0000A1Z5',
-  panNumber: 'AAAAA1234X',
-  timezone: 'America/New_York',
-  currency: 'USD',
-  dateFormat: 'MM/DD/YYYY',
-  timeFormat: '12h',
-  financialYearStart: 'january',
-  financialYearEnd: 'december',
-  defaultTaxRate: 8.5,
-  defaultDiscount: 0,
-  invoicePrefix: 'INV-',
-  receiptFooter: 'Thank you for your business! Visit us again at bakeryos.com',
-  autoLowStockAlerts: true,
-  enableLoyaltyProgram: false,
-  orderConfirmationSms: true,
-};
 
 const timezones = [
   'UTC',
@@ -495,12 +473,50 @@ function OrganizationSettings() {
   const { showToast } = useToast();
 
   useEffect(() => {
-    const timer = setTimeout(() => {
-      setData(mockData);
-      setLoading(false);
-    }, 800);
-    return () => clearTimeout(timer);
-  }, []);
+    async function load() {
+      try {
+        const supabase = createClient();
+        const { data: org } = await supabase
+          .from('organizations')
+          .select('*')
+          .eq('id', ORG_ID)
+          .single();
+        if (org) {
+          const settings = (org.settings as Record<string, unknown>) || {};
+          setData({
+            name: org.name || '',
+            businessName: org.name || '',
+            slug: org.slug || '',
+            logo: org.logo_url || null,
+            phone: org.phone || '',
+            email: org.email || '',
+            website: org.website || '',
+            address: org.address || '',
+            gstNumber: org.gst_number || '',
+            panNumber: org.pan_number || '',
+            timezone: org.timezone || 'Asia/Kolkata',
+            currency: org.currency || 'INR',
+            dateFormat: org.date_format || 'DD/MM/YYYY',
+            timeFormat: org.time_format || '12h',
+            financialYearStart: org.financial_year_start || 'january',
+            financialYearEnd: org.financial_year_end || 'december',
+            defaultTaxRate: org.default_tax_rate || 0,
+            defaultDiscount: org.default_discount || 0,
+            invoicePrefix: (settings.invoicePrefix as string) || 'INV-',
+            receiptFooter: (settings.receiptFooter as string) || '',
+            autoLowStockAlerts: (settings.autoLowStockAlerts as boolean) ?? true,
+            enableLoyaltyProgram: (settings.enableLoyaltyProgram as boolean) ?? false,
+            orderConfirmationSms: (settings.orderConfirmationSms as boolean) ?? true,
+          });
+        }
+      } catch {
+        showToast('error', 'Failed to load organization settings');
+      } finally {
+        setLoading(false);
+      }
+    }
+    load();
+  }, [showToast]);
 
   const updateField = useCallback((updates: Partial<OrganizationData>) => {
     setData((prev) => (prev ? { ...prev, ...updates } : prev));
@@ -525,14 +541,43 @@ function OrganizationSettings() {
     return Object.keys(errs).length === 0;
   }, [data]);
 
-  const handleSave = useCallback(() => {
+  const handleSave = useCallback(async () => {
     if (!validate()) return;
     setSaving(true);
-    setTimeout(() => {
-      setSaving(false);
+    try {
+      await updateOrganization(ORG_ID, {
+        name: data!.name,
+        slug: data!.slug,
+        logo_url: data!.logo,
+        phone: data!.phone,
+        email: data!.email,
+        website: data!.website,
+        address: data!.address,
+        gst_number: data!.gstNumber,
+        pan_number: data!.panNumber,
+        timezone: data!.timezone,
+        currency: data!.currency,
+        date_format: data!.dateFormat,
+        time_format: data!.timeFormat,
+        financial_year_start: data!.financialYearStart,
+        financial_year_end: data!.financialYearEnd,
+        default_tax_rate: data!.defaultTaxRate,
+        default_discount: data!.defaultDiscount,
+        settings: {
+          invoicePrefix: data!.invoicePrefix,
+          receiptFooter: data!.receiptFooter,
+          autoLowStockAlerts: data!.autoLowStockAlerts,
+          enableLoyaltyProgram: data!.enableLoyaltyProgram,
+          orderConfirmationSms: data!.orderConfirmationSms,
+        },
+      });
       showToast('success', 'Organization settings saved successfully!');
-    }, 1000);
-  }, [validate, showToast]);
+    } catch {
+      showToast('error', 'Failed to save organization settings');
+    } finally {
+      setSaving(false);
+    }
+  }, [validate, data, showToast]);
 
   if (loading) {
     return <Skeleton />;

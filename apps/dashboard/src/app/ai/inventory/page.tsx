@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useEffect } from 'react';
 import {
   Brain,
   AlertTriangle,
@@ -16,58 +16,73 @@ import {
 } from 'lucide-react';
 import { cn } from '@bakeryos/ui';
 import { SkeletonCard, SkeletonChart } from '@/components/ui/skeleton';
-import type { AgentAnalysis, Anomaly, CorrectionSuggestion, StockExplanation } from '@/lib/ai/types';
+import type { AgentAnalysis, Anomaly, CorrectionSuggestion, StockExplanation, InventoryItem, InventoryMovement } from '@/lib/ai/types';
+import { createClient } from '@/lib/supabase/client';
 
-const products = [
-  { name: 'All-Purpose Flour', sku: 'APF-001', category: 'flour', store: 'Downtown Bakery' },
-  { name: 'Bread Flour', sku: 'BFL-002', category: 'flour', store: 'Downtown Bakery' },
-  { name: 'Unsalted Butter', sku: 'BUT-005', category: 'dairy', store: 'Downtown Bakery' },
-  { name: 'Whole Milk', sku: 'MLK-006', category: 'dairy', store: 'East Side Bakery' },
-  { name: 'Fresh Eggs', sku: 'EGG-008', category: 'dairy', store: 'Downtown Bakery' },
-  { name: 'Cane Sugar', sku: 'SUG-009', category: 'dry', store: 'Westside Warehouse' },
-  { name: 'Brown Sugar', sku: 'BSU-010', category: 'dry', store: 'Westside Warehouse' },
-  { name: 'Baking Powder', sku: 'BKP-011', category: 'dry', store: 'Downtown Bakery' },
-  { name: 'Dark Chocolate Chips', sku: 'CHC-013', category: 'dry', store: 'Mall Outlet' },
-  { name: 'Cocoa Powder', sku: 'COC-014', category: 'dry', store: 'Downtown Bakery' },
-  { name: 'Paper Boxes (Small)', sku: 'PBX-015', category: 'packaging', store: 'Westside Warehouse' },
-  { name: 'Paper Boxes (Large)', sku: 'PBX-016', category: 'packaging', store: 'Westside Warehouse' },
-];
+async function fetchInventoryData(): Promise<{ items: InventoryItem[]; movements: InventoryMovement[] }> {
+  const supabase = createClient();
 
-const inventoryItems = [
-  { id: '1', product: 'All-Purpose Flour', sku: 'APF-001', batch: 'B-2026-001', category: 'flour', store: 'Downtown Bakery', quantity: 250, unit: 'kg', location: 'Aisle A-01', unitCost: 35, totalCost: 8750, expiryDate: '2027-01-15', status: 'In Stock' },
-  { id: '2', product: 'Bread Flour', sku: 'BFL-002', batch: 'B-2026-002', category: 'flour', store: 'Downtown Bakery', quantity: 180, unit: 'kg', location: 'Aisle A-02', unitCost: 38, totalCost: 6840, expiryDate: '2026-12-20', status: 'In Stock' },
-  { id: '3', product: 'Unsalted Butter', sku: 'BUT-005', batch: 'B-2026-010', category: 'dairy', store: 'Downtown Bakery', quantity: 45, unit: 'kg', location: 'Cooler C-01', unitCost: 220, totalCost: 9900, expiryDate: '2026-07-10', status: 'Low Stock' },
-  { id: '4', product: 'Whole Milk', sku: 'MLK-006', batch: 'B-2026-011', category: 'dairy', store: 'East Side Bakery', quantity: 0, unit: 'l', location: 'Cooler C-03', unitCost: 55, totalCost: 0, expiryDate: '2026-06-25', status: 'Out of Stock' },
-  { id: '5', product: 'Fresh Eggs', sku: 'EGG-008', batch: 'B-2026-013', category: 'dairy', store: 'Downtown Bakery', quantity: 120, unit: 'pcs', location: 'Cooler C-02', unitCost: 6, totalCost: 720, expiryDate: '2026-07-05', status: 'In Stock' },
-  { id: '6', product: 'Cane Sugar', sku: 'SUG-009', batch: 'B-2026-003', category: 'dry', store: 'Westside Warehouse', quantity: 500, unit: 'kg', location: 'Aisle B-01', unitCost: 42, totalCost: 21000, expiryDate: '2027-06-01', status: 'In Stock' },
-  { id: '7', product: 'Brown Sugar', sku: 'BSU-010', batch: 'B-2026-004', category: 'dry', store: 'Westside Warehouse', quantity: 120, unit: 'kg', location: 'Aisle B-02', unitCost: 45, totalCost: 5400, expiryDate: '2027-05-15', status: 'In Stock' },
-  { id: '8', product: 'Baking Powder', sku: 'BKP-011', batch: 'B-2026-005', category: 'dry', store: 'Downtown Bakery', quantity: 15, unit: 'kg', location: 'Aisle A-03', unitCost: 80, totalCost: 1200, expiryDate: '2027-03-10', status: 'Low Stock' },
-  { id: '9', product: 'Dark Chocolate Chips', sku: 'CHC-013', batch: 'B-2026-006', category: 'dry', store: 'Mall Outlet', quantity: 60, unit: 'kg', location: 'Aisle C-01', unitCost: 280, totalCost: 16800, expiryDate: '2026-11-20', status: 'In Stock' },
-  { id: '10', product: 'Paper Boxes (Small)', sku: 'PBX-015', batch: 'B-2026-007', category: 'packaging', store: 'Westside Warehouse', quantity: 1000, unit: 'pcs', location: 'Shelf D-01', unitCost: 8, totalCost: 8000, expiryDate: '2027-12-31', status: 'In Stock' },
-  { id: '11', product: 'Paper Boxes (Large)', sku: 'PBX-016', batch: 'B-2026-008', category: 'packaging', store: 'Westside Warehouse', quantity: 500, unit: 'pcs', location: 'Shelf D-02', unitCost: 12, totalCost: 6000, expiryDate: '2027-12-31', status: 'In Stock' },
-  { id: '12', product: 'Cocoa Powder', sku: 'COC-014', batch: 'B-2026-009', category: 'dry', store: 'Downtown Bakery', quantity: 8, unit: 'kg', location: 'Aisle A-04', unitCost: 180, totalCost: 1440, expiryDate: '2026-07-22', status: 'Low Stock' },
-];
+  const { data: invRows } = await supabase
+    .from('inventory')
+    .select('*, product:products(id, name, sku), master_item:master_inventory_items(id, code, name, category), store:stores(id, name)')
+    .is('deleted_at', null);
 
-const movements = [
-  { id: 'm1', date: '2026-06-20', product: 'All-Purpose Flour', type: 'Received', quantity: 100, before: 150, after: 250, reference: 'PO-2026-001', reason: 'Stock received from Golden Fields Flour Mill' },
-  { id: 'm2', date: '2026-06-19', product: 'Unsalted Butter', type: 'Sold', quantity: -5, before: 50, after: 45, reference: 'INV-2026-101', reason: 'Sale to walk-in customer' },
-  { id: 'm3', date: '2026-06-18', product: 'Whole Milk', type: 'Wasted', quantity: -3, before: 6, after: 3, reference: 'WST-2026-001', reason: 'Expired before use' },
-  { id: 'm4', date: '2026-06-17', product: 'Cane Sugar', type: 'Transferred', quantity: -50, before: 550, after: 500, reference: 'TRF-2026-001', reason: 'Transfer to Central Cafe' },
-  { id: 'm5', date: '2026-06-16', product: 'Bread Flour', type: 'Adjusted', quantity: 10, before: 170, after: 180, reference: 'ADJ-2026-001', reason: 'Cycle count adjustment' },
-  { id: 'm6', date: '2026-06-15', product: 'Fresh Eggs', type: 'Received', quantity: 144, before: 0, after: 144, reference: 'PO-2026-002', reason: 'Stock received from Green Valley Dairy' },
-  { id: 'm7', date: '2026-06-14', product: 'Dark Chocolate Chips', type: 'Sold', quantity: -20, before: 80, after: 60, reference: 'INV-2026-102', reason: 'Used in production' },
-  { id: 'm8', date: '2026-06-13', product: 'Whole Milk', type: 'Expired', quantity: -3, before: 9, after: 6, reference: 'EXP-2026-001', reason: 'Product reached expiry date' },
-  { id: 'm9', date: '2026-06-12', product: 'Baking Powder', type: 'Received', quantity: 25, before: 0, after: 25, reference: 'PO-2026-003', reason: 'Stock received from SpiceRoute Trading' },
-  { id: 'm10', date: '2026-06-11', product: 'Cocoa Powder', type: 'Adjusted', quantity: -2, before: 10, after: 8, reference: 'ADJ-2026-002', reason: 'Damaged packaging disposed' },
-];
+  const items: InventoryItem[] = (invRows ?? []).map((i) => {
+    const masterItem = i.master_item as { code: string; name: string; category: string } | null;
+    const product = i.product as { name: string; sku: string } | null;
+    const name = masterItem?.name ?? product?.name ?? 'Unknown';
+    return {
+      id: i.id,
+      product: name,
+      sku: masterItem?.code ?? product?.sku ?? '',
+      batch: i.batch_number ?? '',
+      category: masterItem?.category ?? i.category ?? '',
+      store: (i.store as { name: string })?.name ?? '',
+      quantity: i.quantity ?? 0,
+      unit: i.unit ?? 'unit',
+      unitCost: i.unit_cost ?? 0,
+      totalCost: (i.quantity ?? 0) * (i.unit_cost ?? 0),
+      expiryDate: i.expiry_date ?? '',
+      status: i.quantity === 0 ? 'Out of Stock'
+        : i.quantity <= (i.low_stock_threshold ?? 10) ? 'Low Stock'
+        : 'In Stock',
+    };
+  });
 
-const differences = [
-  { product: 'Unsalted Butter', sku: 'BUT-005', expectedClosing: 45, actualClosing: 42, variance: 3, costPerUnit: 220, varianceValue: 660, store: 'Downtown Bakery', date: '2026-06-21' },
-  { product: 'Whole Milk', sku: 'MLK-006', expectedClosing: 0, actualClosing: 0, variance: 0, costPerUnit: 55, varianceValue: 0, store: 'East Side Bakery', date: '2026-06-21' },
-  { product: 'Cocoa Powder', sku: 'COC-014', expectedClosing: 8, actualClosing: 6, variance: 2, costPerUnit: 180, varianceValue: 360, store: 'Downtown Bakery', date: '2026-06-21' },
-  { product: 'Baking Powder', sku: 'BKP-011', expectedClosing: 15, actualClosing: 12, variance: 3, costPerUnit: 80, varianceValue: 240, store: 'Downtown Bakery', date: '2026-06-21' },
-  { product: 'Dark Chocolate Chips', sku: 'CHC-013', expectedClosing: 60, actualClosing: 58, variance: 2, costPerUnit: 280, varianceValue: 560, store: 'Mall Outlet', date: '2026-06-21' },
-];
+  const { data: movRows } = await supabase
+    .from('inventory_movements')
+    .select('*, inventory_id')
+    .order('created_at', { ascending: false })
+    .limit(50);
+
+  const invNameMap = new Map<string, string>();
+  const invIds = (movRows ?? []).map((m) => m.inventory_id).filter(Boolean);
+  if (invIds.length > 0) {
+    const { data: invForMov } = await supabase
+      .from('inventory')
+      .select('id, product:products(name), master_item:master_inventory_items(name)')
+      .in('id', invIds);
+    for (const inv of invForMov ?? []) {
+      const masterItem = Array.isArray(inv.master_item) ? inv.master_item[0] : inv.master_item;
+      const product = Array.isArray(inv.product) ? inv.product[0] : inv.product;
+      invNameMap.set(inv.id, masterItem?.name ?? product?.name ?? 'Unknown');
+    }
+  }
+
+  const movements: InventoryMovement[] = (movRows ?? []).map((m) => ({
+    id: m.id,
+    date: m.created_at?.split('T')[0] ?? '',
+    product: invNameMap.get(m.inventory_id ?? '') ?? 'Unknown',
+    type: m.movement_type ?? '',
+    quantity: m.quantity ?? 0,
+    before: m.quantity_before ?? 0,
+    after: m.quantity_after ?? 0,
+    reference: m.reference_type ?? '',
+    reason: m.reason ?? '',
+  }));
+
+  return { items, movements };
+}
 
 const severityColors: Record<string, string> = {
   critical: 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400 border-red-200 dark:border-red-900/50',
@@ -274,15 +289,21 @@ function AIAnalysisView({ analysis, loading }: { analysis: AgentAnalysis | null;
   );
 }
 
-function InventoryOverview({ onAnalyze, loading }: { onAnalyze: () => void; loading: boolean }) {
+function InventoryOverview({ onAnalyze, loading, inventoryItems, movements, dataLoading }: { onAnalyze: () => void; loading: boolean; inventoryItems: InventoryItem[]; movements: InventoryMovement[]; dataLoading: boolean }) {
   const totalValue = inventoryItems.reduce((s, i) => s + i.totalCost, 0);
   const lowStock = inventoryItems.filter((i) => i.status === 'Low Stock').length;
   const outOfStock = inventoryItems.filter((i) => i.status === 'Out of Stock').length;
-  const totalMovements = movements.length;
 
   return (
     <div className="space-y-6">
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      {dataLoading ? (
+        <div className="space-y-6">
+          <SkeletonCard />
+          <SkeletonChart height={200} />
+        </div>
+      ) : (
+        <>
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <div className="rounded-xl border bg-card p-5 shadow-sm">
           <p className="text-sm text-muted-foreground">Total Inventory Value</p>
           <p className="mt-1 text-2xl font-bold tabular-nums text-foreground">₹{totalValue.toLocaleString('en-IN')}</p>
@@ -300,8 +321,8 @@ function InventoryOverview({ onAnalyze, loading }: { onAnalyze: () => void; load
           </p>
         </div>
         <div className="rounded-xl border bg-card p-5 shadow-sm">
-          <p className="text-sm text-muted-foreground">Movements (30d)</p>
-          <p className="mt-1 text-2xl font-bold tabular-nums text-foreground">{totalMovements}</p>
+          <p className="text-sm text-muted-foreground">Total Items</p>
+          <p className="mt-1 text-2xl font-bold tabular-nums text-foreground">{inventoryItems.length}</p>
         </div>
       </div>
 
@@ -368,6 +389,8 @@ function InventoryOverview({ onAnalyze, loading }: { onAnalyze: () => void; load
           )}
         </button>
       </div>
+        </>
+      )}
     </div>
   );
 }
@@ -377,6 +400,19 @@ export default function AIInventoryPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [activeView, setActiveView] = useState<'inventory' | 'analysis'>('inventory');
+  const [inventoryItems, setInventoryItems] = useState<InventoryItem[]>([]);
+  const [movements, setMovements] = useState<InventoryMovement[]>([]);
+  const [dataLoading, setDataLoading] = useState(true);
+
+  useEffect(() => {
+    fetchInventoryData()
+      .then(({ items, movements: movs }) => {
+        setInventoryItems(items);
+        setMovements(movs);
+      })
+      .catch(() => {})
+      .finally(() => setDataLoading(false));
+  }, []);
 
   const runAnalysis = useCallback(async () => {
     setLoading(true);
@@ -388,7 +424,7 @@ export default function AIInventoryPage() {
         body: JSON.stringify({
           items: inventoryItems,
           movements,
-          differences,
+          differences: [],
           mode: 'full',
         }),
       });
@@ -404,7 +440,7 @@ export default function AIInventoryPage() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [inventoryItems, movements]);
 
   return (
     <div className="space-y-6">
@@ -474,13 +510,13 @@ export default function AIInventoryPage() {
           <Brain className="h-3.5 w-3.5" />
           <span>AI provider:</span>
           <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">
-            {typeof window !== 'undefined' ? 'configured via AI_API_KEY' : 'server-side'}
+            AI-powered
           </code>
         </div>
       </div>
 
       {activeView === 'inventory' ? (
-        <InventoryOverview onAnalyze={runAnalysis} loading={loading} />
+        <InventoryOverview onAnalyze={runAnalysis} loading={loading} inventoryItems={inventoryItems} movements={movements} dataLoading={dataLoading} />
       ) : (
         <AIAnalysisView analysis={analysis} loading={loading} />
       )}

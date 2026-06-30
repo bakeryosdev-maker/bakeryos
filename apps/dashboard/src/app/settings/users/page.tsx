@@ -2,31 +2,22 @@
 
 import { useState, useEffect } from 'react';
 import {
-  UserCog, Camera, Shield, Key, Smartphone, Bell, Save,
-  ChevronRight, Check, Eye, EyeOff, Globe, Clock,
+  UserCog, Camera, Shield, Key, Smartphone, Save,
+  ChevronRight, Check, Eye, EyeOff, Clock,
 } from 'lucide-react';
 import { cn } from '@bakeryos/ui';
 import Link from 'next/link';
 import { Tabs, TabList, Tab, TabPanel } from '@/components/ui/tabs';
 import { useToast } from '@/components/ui/toast';
+import { createClient } from '@/lib/supabase/client';
 
 interface UserProfile {
+  id: string;
   name: string;
-  email: string;
   phone: string;
   role: string;
   store: string;
-  language: string;
-  timezone: string;
   avatar: string;
-}
-
-interface NotificationType {
-  id: string;
-  label: string;
-  dashboard: boolean;
-  push: boolean;
-  mobile: boolean;
 }
 
 interface ActiveSession {
@@ -38,43 +29,6 @@ interface ActiveSession {
   current: boolean;
 }
 
-const userProfile: UserProfile = {
-  name: 'Alice Johnson',
-  email: 'alice@bakeryos.com',
-  phone: '+1 (212) 555-0101',
-  role: 'Administrator',
-  store: 'Downtown Bakery',
-  language: 'English (US)',
-  timezone: 'America/New_York (EST)',
-  avatar: 'AJ',
-};
-
-const notificationTypes: NotificationType[] = [
-  { id: 'low-stock', label: 'Low Stock Alerts', dashboard: true, push: true, mobile: false },
-  { id: 'order-status', label: 'Order Status Updates', dashboard: true, push: true, mobile: true },
-  { id: 'daily-summary', label: 'Daily Summary', dashboard: true, push: false, mobile: false },
-  { id: 'employee-activity', label: 'Employee Activity', dashboard: false, push: true, mobile: false },
-  { id: 'system-updates', label: 'System Updates', dashboard: true, push: false, mobile: false },
-  { id: 'audit-events', label: 'Audit Events', dashboard: true, push: true, mobile: false },
-];
-
-const activeSessions: ActiveSession[] = [
-  { id: '1', device: 'MacBook Pro 16"', browser: 'Chrome 125', ip: '192.168.1.42', lastActive: 'Now', current: true },
-  { id: '2', device: 'iPhone 15 Pro', browser: 'Safari 18', ip: '10.0.0.15', lastActive: '2 hours ago', current: false },
-  { id: '3', device: 'Windows PC', browser: 'Firefox 127', ip: '203.0.113.45', lastActive: 'Yesterday at 3:42 PM', current: false },
-];
-
-const languages = ['English (US)', 'English (UK)', 'Spanish', 'French', 'German', 'Japanese'];
-const timezones = [
-  'America/New_York (EST)',
-  'America/Chicago (CST)',
-  'America/Denver (MST)',
-  'America/Los_Angeles (PST)',
-  'Europe/London (GMT)',
-  'Europe/Paris (CET)',
-  'Asia/Tokyo (JST)',
-  'Asia/Kolkata (IST)',
-];
 const defaultViews = ['Dashboard', 'Inventory', 'Sales', 'Reports', 'Employees'];
 const pageSizeOptions = [10, 20, 50, 100];
 const dateFormats = ['MM/DD/YYYY', 'DD/MM/YYYY', 'YYYY-MM-DD', 'DD-MM-YYYY'];
@@ -130,15 +84,8 @@ function Toggle({ enabled, onChange }: { enabled: boolean; onChange: (v: boolean
 function UsersContent() {
   const [loaded, setLoaded] = useState(false);
   const { showToast } = useToast();
-
-  useEffect(() => {
-    const timer = setTimeout(() => setLoaded(true), 800);
-    return () => clearTimeout(timer);
-  }, []);
-
-  const [profile, setProfile] = useState(userProfile);
-  const [notifications, setNotifications] = useState(notificationTypes);
-  const [sessions] = useState(activeSessions);
+  const [profile, setProfile] = useState<UserProfile>({ id: '', name: '', phone: '', role: '', store: '', avatar: '' });
+  const [sessions, setSessions] = useState<ActiveSession[]>([]);
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -150,15 +97,62 @@ function UsersContent() {
   const [pageSize, setPageSize] = useState(20);
   const [dateFormat, setDateFormat] = useState(dateFormats[0]);
 
-  if (!loaded) return <SkeletonUsers />;
+  useEffect(() => {
+    async function load() {
+      try {
+        const supabase = createClient();
+        const { data: { user } } = await supabase.auth.getUser();
+        if (user) {
+          const { data: profileData } = await supabase
+            .from('profiles')
+            .select('*')
+            .eq('id', user.id)
+            .maybeSingle();
+          if (profileData) {
+            setProfile({
+              id: profileData.id,
+              name: profileData.full_name || user.email || '',
+              phone: profileData.phone || '',
+              role: profileData.role || 'Staff',
+              store: profileData.store_id || '',
+              avatar: (profileData.full_name || user.email || '').split(' ').map((n: string) => n[0]).join('').toUpperCase().slice(0, 2),
+            });
+          } else {
+            setProfile({
+              id: user.id,
+              name: user.email || '',
+              phone: '',
+              role: 'Staff',
+              store: '',
+              avatar: (user.email || '').slice(0, 2).toUpperCase(),
+            });
+          }
+          const { data: sessionsData } = await supabase
+            .from('user_sessions')
+            .select('*')
+            .eq('user_id', user.id)
+            .order('last_active_at', { ascending: false });
+          if (sessionsData) {
+            setSessions(sessionsData.map((s, i) => ({
+              id: s.id,
+              device: s.user_agent?.split(' ')[0] || 'Unknown Device',
+              browser: s.user_agent || 'Unknown',
+              ip: s.ip_address || '',
+              lastActive: s.last_active_at ? new Date(s.last_active_at).toLocaleString() : '',
+              current: i === 0,
+            })));
+          }
+        }
+      } catch {
+        showToast('error', 'Failed to load user data');
+      } finally {
+        setLoaded(true);
+      }
+    }
+    load();
+  }, [showToast]);
 
-  const toggleNotification = (id: string, channel: 'dashboard' | 'push' | 'mobile') => {
-    setNotifications((prev) =>
-      prev.map((n) =>
-        n.id === id ? { ...n, [channel]: !n[channel as keyof typeof n] } : n,
-      ),
-    );
-  };
+  if (!loaded) return <SkeletonUsers />;
 
   return (
     <div className="space-y-6">
@@ -218,15 +212,6 @@ function UsersContent() {
                     />
                   </div>
                   <div>
-                    <label className="mb-1 block text-sm font-medium text-foreground">Email</label>
-                    <input
-                      type="email"
-                      value={profile.email}
-                      onChange={(e) => setProfile({ ...profile, email: e.target.value })}
-                      className="w-full rounded-lg border border-input bg-background px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
-                    />
-                  </div>
-                  <div>
                     <label className="mb-1 block text-sm font-medium text-foreground">Phone</label>
                     <input
                       type="text"
@@ -242,40 +227,6 @@ function UsersContent() {
                         {profile.role}
                       </span>
                     </div>
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-sm font-medium text-foreground">Store Assignment</label>
-                    <select
-                      value={profile.store}
-                      onChange={(e) => setProfile({ ...profile, store: e.target.value })}
-                      className="w-full rounded-lg border border-input bg-background px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
-                    >
-                      <option>Downtown Bakery</option>
-                      <option>Westside Warehouse</option>
-                      <option>Central Cafe</option>
-                      <option>East Side Bakery</option>
-                      <option>Mall Outlet</option>
-                    </select>
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-sm font-medium text-foreground">Language</label>
-                    <select
-                      value={profile.language}
-                      onChange={(e) => setProfile({ ...profile, language: e.target.value })}
-                      className="w-full rounded-lg border border-input bg-background px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
-                    >
-                      {languages.map((l) => <option key={l}>{l}</option>)}
-                    </select>
-                  </div>
-                  <div className="sm:col-span-2">
-                    <label className="mb-1 block text-sm font-medium text-foreground">Timezone</label>
-                    <select
-                      value={profile.timezone}
-                      onChange={(e) => setProfile({ ...profile, timezone: e.target.value })}
-                      className="w-full rounded-lg border border-input bg-background px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
-                    >
-                      {timezones.map((t) => <option key={t}>{t}</option>)}
-                    </select>
                   </div>
                 </div>
               </div>
@@ -295,38 +246,6 @@ function UsersContent() {
 
         <TabPanel value="preferences">
           <div className="space-y-4">
-            <div className="rounded-xl border bg-card p-6">
-              <h3 className="mb-4 text-lg font-semibold text-foreground">Notification Preferences</h3>
-              <div className="overflow-x-auto">
-                <table className="w-full text-sm">
-                  <thead>
-                    <tr className="border-b border-border text-left text-muted-foreground">
-                      <th className="pb-3 font-medium">Notification Type</th>
-                      <th className="pb-3 font-medium text-center">Dashboard</th>
-                      <th className="pb-3 font-medium text-center">Push</th>
-                      <th className="pb-3 font-medium text-center">Mobile</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {notifications.map((n) => (
-                      <tr key={n.id} className="border-b border-border last:border-0">
-                        <td className="py-3 text-foreground">{n.label}</td>
-                        <td className="py-3 text-center">
-                          <Toggle enabled={n.dashboard} onChange={() => toggleNotification(n.id, 'dashboard')} />
-                        </td>
-                        <td className="py-3 text-center">
-                          <Toggle enabled={n.push} onChange={() => toggleNotification(n.id, 'push')} />
-                        </td>
-                        <td className="py-3 text-center">
-                          <Toggle enabled={n.mobile} onChange={() => toggleNotification(n.id, 'mobile')} />
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-
             <div className="rounded-xl border bg-card p-6">
               <h3 className="mb-4 text-lg font-semibold text-foreground">Dashboard Preferences</h3>
               <div className="grid gap-4 sm:grid-cols-3">
@@ -478,40 +397,44 @@ function UsersContent() {
                 Active Sessions
               </h3>
               <div className="space-y-3">
-                {sessions.map((session) => (
-                  <div
-                    key={session.id}
-                    className={cn(
-                      'rounded-lg border p-4 transition-colors',
-                      session.current
-                        ? 'border-primary/30 bg-primary/5'
-                        : 'border-border bg-card',
-                    )}
-                  >
-                    <div className="flex items-start justify-between">
-                      <div className="flex items-start gap-3">
-                        <Smartphone className="mt-0.5 h-5 w-5 text-muted-foreground" />
-                        <div>
-                          <p className="text-sm font-medium text-foreground">
-                            {session.device}
-                            {session.current && (
-                              <span className="ml-2 inline-flex items-center gap-1 rounded-full bg-green-100 px-2 py-0.5 text-xs font-medium text-green-700 dark:bg-green-900/30 dark:text-green-400">
-                                <Check className="h-3 w-3" />
-                                Current
-                              </span>
-                            )}
-                          </p>
-                          <p className="text-xs text-muted-foreground">{session.browser}</p>
-                          <p className="text-xs text-muted-foreground">IP: {session.ip}</p>
-                          <p className="text-xs text-muted-foreground">
-                            <Clock className="mr-1 inline h-3 w-3" />
-                            {session.lastActive}
-                          </p>
+                {sessions.length === 0 ? (
+                  <p className="text-sm text-muted-foreground">No active sessions found.</p>
+                ) : (
+                  sessions.map((session) => (
+                    <div
+                      key={session.id}
+                      className={cn(
+                        'rounded-lg border p-4 transition-colors',
+                        session.current
+                          ? 'border-primary/30 bg-primary/5'
+                          : 'border-border bg-card',
+                      )}
+                    >
+                      <div className="flex items-start justify-between">
+                        <div className="flex items-start gap-3">
+                          <Smartphone className="mt-0.5 h-5 w-5 text-muted-foreground" />
+                          <div>
+                            <p className="text-sm font-medium text-foreground">
+                              {session.device}
+                              {session.current && (
+                                <span className="ml-2 inline-flex items-center gap-1 rounded-full bg-green-100 px-2 py-0.5 text-xs font-medium text-green-700 dark:bg-green-900/30 dark:text-green-400">
+                                  <Check className="h-3 w-3" />
+                                  Current
+                                </span>
+                              )}
+                            </p>
+                            <p className="text-xs text-muted-foreground">{session.browser}</p>
+                            <p className="text-xs text-muted-foreground">IP: {session.ip}</p>
+                            <p className="text-xs text-muted-foreground">
+                              <Clock className="mr-1 inline h-3 w-3" />
+                              {session.lastActive}
+                            </p>
+                          </div>
                         </div>
                       </div>
                     </div>
-                  </div>
-                ))}
+                  ))
+                )}
               </div>
             </div>
           </div>

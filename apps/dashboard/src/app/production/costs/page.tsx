@@ -3,32 +3,18 @@
 import { useState, useEffect } from 'react';
 import { Search, DollarSign, TrendingUp, Package, Wrench } from 'lucide-react';
 import { cn } from '@bakeryos/ui';
+import { createClient } from '@/lib/supabase/client';
+
 interface CostEntry {
   id: string;
-  batchNumber: string;
-  recipe: string;
-  ingredientCost: number;
-  laborCost: number;
-  overhead: number;
-  totalCost: number;
-  costPerUnit: number;
+  batch_number: string;
+  recipe_name: string;
+  ingredient_cost: number;
+  labor_cost: number;
+  overhead_cost: number;
+  total_cost: number;
+  cost_per_unit: number;
 }
-
-const costData: CostEntry[] = [
-  { id: '1', batchNumber: 'B-2026-001', recipe: 'Classic Sourdough', ingredientCost: 4200, laborCost: 1800, overhead: 1200, totalCost: 7200, costPerUnit: 48.00 },
-  { id: '2', batchNumber: 'B-2026-002', recipe: 'Butter Croissant', ingredientCost: 3850, laborCost: 2200, overhead: 1400, totalCost: 7450, costPerUnit: 62.08 },
-  { id: '3', batchNumber: 'B-2026-003', recipe: 'Chocolate Chip Cookies', ingredientCost: 2900, laborCost: 1500, overhead: 950, totalCost: 5350, costPerUnit: 44.58 },
-  { id: '4', batchNumber: 'B-2026-004', recipe: 'Blueberry Muffins', ingredientCost: 5100, laborCost: 2400, overhead: 1600, totalCost: 9100, costPerUnit: 75.83 },
-  { id: '5', batchNumber: 'B-2026-005', recipe: 'Cinnamon Roll Dough', ingredientCost: 3600, laborCost: 1900, overhead: 1300, totalCost: 6800, costPerUnit: 56.67 },
-  { id: '6', batchNumber: 'B-2026-006', recipe: 'Banana Bread', ingredientCost: 4800, laborCost: 1600, overhead: 1100, totalCost: 7500, costPerUnit: 62.50 },
-  { id: '7', batchNumber: 'B-2026-007', recipe: 'Fudgy Brownies', ingredientCost: 4100, laborCost: 1700, overhead: 1150, totalCost: 6950, costPerUnit: 57.92 },
-  { id: '8', batchNumber: 'B-2026-008', recipe: 'Apple Pie Filling', ingredientCost: 5600, laborCost: 2500, overhead: 1750, totalCost: 9850, costPerUnit: 82.08 },
-];
-
-const totalCostThisMonth = 45280;
-const avgCostPerBatch = 3770;
-const ingredientCostTotal = 32150;
-const laborOverheadTotal = 13130;
 
 function formatCurrency(amount: number): string {
   return '\u20B9' + amount.toLocaleString('en-IN');
@@ -66,16 +52,54 @@ function Skeleton() {
 
 function CostsList() {
   const [loading, setLoading] = useState(true);
+  const [costData, setCostData] = useState<CostEntry[]>([]);
   const [search, setSearch] = useState('');
+  const [totals, setTotals] = useState({ totalCost: 0, avgCost: 0, ingredientCost: 0, laborOverhead: 0 });
 
   useEffect(() => {
-    const timer = setTimeout(() => setLoading(false), 800);
-    return () => clearTimeout(timer);
+    const supabase = createClient();
+    async function fetchCosts() {
+      const { data, error } = await supabase
+        .from('production_costs')
+        .select('id, ingredient_cost, labor_cost, overhead_cost, total_cost, cost_per_unit, batch:production_batches(id, batch_number, recipe:recipes(name))')
+        .is('deleted_at', null)
+        .order('created_at', { ascending: false });
+
+      if (!error && data) {
+        const entries = data.map((c: Record<string, unknown>) => {
+          const batch = c.batch as Record<string, unknown> | null;
+          const recipe = batch?.recipe as Record<string, unknown> | null;
+          return {
+            id: c.id as string,
+            batch_number: (batch?.batch_number as string) ?? '—',
+            recipe_name: (recipe?.name as string) ?? '—',
+            ingredient_cost: (c.ingredient_cost as number) ?? 0,
+            labor_cost: (c.labor_cost as number) ?? 0,
+            overhead_cost: (c.overhead_cost as number) ?? 0,
+            total_cost: (c.total_cost as number) ?? 0,
+            cost_per_unit: (c.cost_per_unit as number) ?? 0,
+          };
+        });
+        setCostData(entries);
+
+        const totalCost = entries.reduce((s, e) => s + e.total_cost, 0);
+        const ingredientCost = entries.reduce((s, e) => s + e.ingredient_cost, 0);
+        const laborOverhead = entries.reduce((s, e) => s + e.labor_cost + e.overhead_cost, 0);
+        setTotals({
+          totalCost,
+          avgCost: entries.length > 0 ? Math.round(totalCost / entries.length) : 0,
+          ingredientCost,
+          laborOverhead,
+        });
+      }
+      setLoading(false);
+    }
+    fetchCosts();
   }, []);
 
   const filtered = costData.filter((entry) => {
     const q = search.toLowerCase();
-    return !search || entry.batchNumber.toLowerCase().includes(q);
+    return !search || entry.batch_number.toLowerCase().includes(q);
   });
 
   if (loading) return <Skeleton />;
@@ -92,7 +116,7 @@ function CostsList() {
               <p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
                 Total Cost This Month
               </p>
-              <p className="text-xl font-bold text-foreground">{formatCurrency(totalCostThisMonth)}</p>
+              <p className="text-xl font-bold text-foreground">{formatCurrency(totals.totalCost)}</p>
             </div>
           </div>
         </div>
@@ -105,7 +129,7 @@ function CostsList() {
               <p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
                 Avg Cost Per Batch
               </p>
-              <p className="text-xl font-bold text-foreground">{formatCurrency(avgCostPerBatch)}</p>
+              <p className="text-xl font-bold text-foreground">{formatCurrency(totals.avgCost)}</p>
             </div>
           </div>
         </div>
@@ -118,7 +142,7 @@ function CostsList() {
               <p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
                 Ingredient Cost
               </p>
-              <p className="text-xl font-bold text-foreground">{formatCurrency(ingredientCostTotal)}</p>
+              <p className="text-xl font-bold text-foreground">{formatCurrency(totals.ingredientCost)}</p>
             </div>
           </div>
         </div>
@@ -131,7 +155,7 @@ function CostsList() {
               <p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
                 Labor + Overhead
               </p>
-              <p className="text-xl font-bold text-foreground">{formatCurrency(laborOverheadTotal)}</p>
+              <p className="text-xl font-bold text-foreground">{formatCurrency(totals.laborOverhead)}</p>
             </div>
           </div>
         </div>
@@ -164,13 +188,13 @@ function CostsList() {
           <tbody className="divide-y divide-border">
             {filtered.map((entry) => (
               <tr key={entry.id} className="transition-colors hover:bg-muted/30">
-                <td className="whitespace-nowrap px-4 py-3 text-sm font-mono text-foreground">{entry.batchNumber}</td>
-                <td className="whitespace-nowrap px-4 py-3 text-sm font-medium text-foreground">{entry.recipe}</td>
-                <td className="whitespace-nowrap px-4 py-3 text-right text-sm tabular-nums text-foreground">{formatCurrency(entry.ingredientCost)}</td>
-                <td className="whitespace-nowrap px-4 py-3 text-right text-sm tabular-nums text-foreground">{formatCurrency(entry.laborCost)}</td>
-                <td className="whitespace-nowrap px-4 py-3 text-right text-sm tabular-nums text-foreground">{formatCurrency(entry.overhead)}</td>
-                <td className="whitespace-nowrap px-4 py-3 text-right text-sm font-medium tabular-nums text-foreground">{formatCurrency(entry.totalCost)}</td>
-                <td className="whitespace-nowrap px-4 py-3 text-right text-sm tabular-nums text-foreground">{formatCurrency(entry.costPerUnit)}</td>
+                <td className="whitespace-nowrap px-4 py-3 text-sm font-mono text-foreground">{entry.batch_number}</td>
+                <td className="whitespace-nowrap px-4 py-3 text-sm font-medium text-foreground">{entry.recipe_name}</td>
+                <td className="whitespace-nowrap px-4 py-3 text-right text-sm tabular-nums text-foreground">{formatCurrency(entry.ingredient_cost)}</td>
+                <td className="whitespace-nowrap px-4 py-3 text-right text-sm tabular-nums text-foreground">{formatCurrency(entry.labor_cost)}</td>
+                <td className="whitespace-nowrap px-4 py-3 text-right text-sm tabular-nums text-foreground">{formatCurrency(entry.overhead_cost)}</td>
+                <td className="whitespace-nowrap px-4 py-3 text-right text-sm font-medium tabular-nums text-foreground">{formatCurrency(entry.total_cost)}</td>
+                <td className="whitespace-nowrap px-4 py-3 text-right text-sm tabular-nums text-foreground">{formatCurrency(entry.cost_per_unit)}</td>
               </tr>
             ))}
             {filtered.length === 0 && (

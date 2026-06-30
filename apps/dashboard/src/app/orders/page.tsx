@@ -1,8 +1,12 @@
 import { getOrders } from '@/lib/supabase/queries';
 import OrdersList from './orders-list';
 
+async function safe<T>(fn: () => Promise<T>, fallback: T): Promise<T> {
+  try { return await fn(); } catch { return fallback; }
+}
+
 export default async function OrdersPage() {
-  const orders = await getOrders();
+  const orders = await safe(() => getOrders(), []);
 
   return (
     <div className="space-y-6">

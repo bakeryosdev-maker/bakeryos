@@ -9,6 +9,8 @@ import { Tabs, TabList, Tab, TabPanel } from '@/components/ui/tabs';
 import { Input, Select, Textarea } from '@/components/ui/input';
 import { Toggle } from '@/components/ui/toggle';
 import { useToast } from '@/components/ui/toast';
+import { createClient } from '@/lib/supabase/client';
+import { updateStore } from '@/lib/supabase/actions';
 
 interface DayHours {
   open: string;
@@ -50,22 +52,19 @@ interface StoreData {
   defaultOrderStatus: string;
 }
 
-const storeTypes = ['Retail', 'Warehouse', 'Kiosk', 'Cafe', 'Bakery', 'Outlet'];
+const storeTypes = [
+  { value: 'retail', label: 'Retail' },
+  { value: 'warehouse', label: 'Warehouse' },
+  { value: 'kiosk', label: 'Kiosk' },
+  { value: 'food_truck', label: 'Food Truck' },
+  { value: 'popup', label: 'Popup' },
+];
 
 const timezones = [
   'UTC', 'Asia/Kolkata', 'America/New_York', 'America/Chicago',
   'America/Denver', 'America/Los_Angeles', 'Europe/London',
   'Europe/Paris', 'Europe/Berlin', 'Asia/Dubai', 'Asia/Singapore',
   'Asia/Tokyo', 'Australia/Sydney', 'Pacific/Auckland',
-];
-
-const managers = [
-  { value: 'alice-johnson', label: 'Alice Johnson' },
-  { value: 'bob-martinez', label: 'Bob Martinez' },
-  { value: 'carol-chen', label: 'Carol Chen' },
-  { value: 'david-kim', label: 'David Kim' },
-  { value: 'eva-torres', label: 'Eva Torres' },
-  { value: 'frank-wilson', label: 'Frank Wilson' },
 ];
 
 const dayNames = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
@@ -83,37 +82,47 @@ function buildDefaultHours(): WeekHours {
   return hours;
 }
 
-function buildMockStore(id: string): StoreData {
+async function fetchStore(id: string): Promise<StoreData | null> {
+  const supabase = createClient();
+  const { data, error } = await supabase
+    .from('stores')
+    .select('*')
+    .eq('id', id)
+    .is('deleted_at', null)
+    .single();
+
+  if (error || !data) return null;
+
   return {
-    id,
-    name: 'Downtown Bakery',
-    slug: 'downtown-bakery',
-    type: 'Retail',
-    timezone: 'America/New_York',
-    manager: 'alice-johnson',
-    openingDate: '2024-01-15',
-    status: 'Active',
+    id: data.id,
+    name: data.name ?? '',
+    slug: data.slug ?? '',
+    type: data.store_type ?? '',
+    timezone: data.timezone ?? 'UTC',
+    manager: data.manager_id ?? '',
+    openingDate: data.opening_date ?? '',
+    status: data.is_active ? 'Active' : 'Inactive',
     hours: buildDefaultHours(),
-    street: '123 Baker Street',
-    city: 'New York',
-    state: 'NY',
-    zip: '10001',
-    country: 'United States',
-    latitude: '40.7128',
-    longitude: '-74.0060',
-    phone: '+1 (212) 555-0101',
-    phoneSecondary: '+1 (212) 555-0102',
-    phoneEmergency: '+1 (212) 555-0199',
-    email: 'downtown@bakeryos.com',
-    emailSecondary: 'manager.downtown@bakeryos.com',
-    website: 'https://bakeryos.com/downtown',
-    currency: 'USD',
-    defaultTaxRate: 8.5,
-    orderPrefix: 'ORD-',
-    receiptFooter: 'Thank you for visiting Downtown Bakery!',
-    lowStockThreshold: 10,
-    autoReorder: true,
-    defaultOrderStatus: 'pending',
+    street: data.street ?? '',
+    city: data.city ?? '',
+    state: data.state ?? '',
+    zip: data.zip ?? '',
+    country: data.country ?? '',
+    latitude: data.latitude ?? '',
+    longitude: data.longitude ?? '',
+    phone: data.phone ?? '',
+    phoneSecondary: data.phone_secondary ?? '',
+    phoneEmergency: data.emergency_phone ?? '',
+    email: data.email ?? '',
+    emailSecondary: data.email_secondary ?? '',
+    website: data.website ?? '',
+    currency: data.settings?.currency ?? 'INR',
+    defaultTaxRate: data.settings?.default_tax_rate ?? 0,
+    orderPrefix: data.settings?.order_prefix ?? '',
+    receiptFooter: data.settings?.receipt_footer ?? '',
+    lowStockThreshold: data.settings?.low_stock_threshold ?? 10,
+    autoReorder: data.settings?.auto_reorder ?? false,
+    defaultOrderStatus: data.settings?.default_order_status ?? 'pending',
   };
 }
 
@@ -176,8 +185,8 @@ function GeneralTab({
           onChange={(e) => onChange({ type: e.target.value })}
         >
           {storeTypes.map((t) => (
-            <option key={t} value={t}>
-              {t}
+            <option key={t.value} value={t.value}>
+              {t.label}
             </option>
           ))}
         </Select>
@@ -192,18 +201,12 @@ function GeneralTab({
             </option>
           ))}
         </Select>
-        <Select
-          label="Manager"
+        <Input
+          label="Manager ID"
           value={data.manager}
           onChange={(e) => onChange({ manager: e.target.value })}
-        >
-          <option value="">No manager assigned</option>
-          {managers.map((m) => (
-            <option key={m.value} value={m.value}>
-              {m.label}
-            </option>
-          ))}
-        </Select>
+          placeholder="Manager user ID"
+        />
         <Input
           label="Opening Date"
           type="date"
@@ -457,10 +460,10 @@ function SettingsTab({
           value={data.currency}
           onChange={(e) => onChange({ currency: e.target.value })}
         >
+          <option value="INR">INR - Indian Rupee</option>
           <option value="USD">USD - US Dollar</option>
           <option value="EUR">EUR - Euro</option>
           <option value="GBP">GBP - British Pound</option>
-          <option value="INR">INR - Indian Rupee</option>
         </Select>
         <Input
           label="Default Tax Rate (%)"
@@ -534,11 +537,18 @@ function EditStoreForm({ id }: { id: string }) {
   const { showToast } = useToast();
 
   useEffect(() => {
-    const timer = setTimeout(() => {
-      setData(buildMockStore(id));
-      setLoading(false);
-    }, 800);
-    return () => clearTimeout(timer);
+    let cancelled = false;
+    fetchStore(id)
+      .then((store) => {
+        if (!cancelled) {
+          setData(store);
+          setLoading(false);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => { cancelled = true; };
   }, [id]);
 
   const updateField = useCallback((updates: Partial<StoreData>) => {
@@ -558,17 +568,62 @@ function EditStoreForm({ id }: { id: string }) {
     return Object.keys(errs).length === 0;
   }, [data]);
 
-  const handleSave = useCallback(() => {
+  const handleSave = useCallback(async () => {
     if (!validate()) return;
     setSaving(true);
-    setTimeout(() => {
-      setSaving(false);
+    try {
+      await updateStore(data!.id, {
+        name: data!.name,
+        store_type: data!.type || null,
+        timezone: data!.timezone || 'UTC',
+        manager_id: data!.manager || null,
+        opening_date: data!.openingDate || null,
+        is_active: data!.status === 'Active',
+        street: data!.street || null,
+        city: data!.city || null,
+        state: data!.state || null,
+        zip: data!.zip || null,
+        country: data!.country || null,
+        latitude: data!.latitude || null,
+        longitude: data!.longitude || null,
+        phone: data!.phone || null,
+        phone_secondary: data!.phoneSecondary || null,
+        emergency_phone: data!.phoneEmergency || null,
+        email: data!.email || null,
+        email_secondary: data!.emailSecondary || null,
+        website: data!.website || null,
+        settings: {
+          currency: data!.currency,
+          default_tax_rate: data!.defaultTaxRate,
+          order_prefix: data!.orderPrefix,
+          receipt_footer: data!.receiptFooter,
+          low_stock_threshold: data!.lowStockThreshold,
+          auto_reorder: data!.autoReorder,
+          default_order_status: data!.defaultOrderStatus,
+        },
+      });
+
       showToast('success', 'Store saved successfully!');
-    }, 1000);
-  }, [validate, showToast]);
+    } catch (err) {
+      showToast('error', err instanceof Error ? err.message : 'Failed to save store');
+    } finally {
+      setSaving(false);
+    }
+  }, [validate, data, showToast]);
 
   if (loading) return <Skeleton />;
-  if (!data) return null;
+  if (!data) {
+    return (
+      <div className="rounded-xl border bg-card p-12 text-center shadow-sm">
+        <Building2 className="mx-auto h-10 w-10 text-muted-foreground" />
+        <h3 className="mt-3 text-sm font-semibold text-foreground">Store not found</h3>
+        <p className="mt-1 text-sm text-muted-foreground">This store may have been deleted or the link is invalid.</p>
+        <Link href="/stores" className="mt-4 inline-flex items-center gap-2 text-sm text-primary hover:underline">
+          <ChevronLeft className="h-4 w-4" /> Back to Stores
+        </Link>
+      </div>
+    );
+  }
 
   return (
     <div className="rounded-xl border bg-card shadow-sm">

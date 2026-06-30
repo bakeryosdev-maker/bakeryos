@@ -318,7 +318,7 @@ function ThemeContent() {
                   <div key={stat} className="rounded-lg border bg-card p-4">
                     <p className="text-xs text-muted-foreground">{stat}</p>
                     <p className="mt-1 text-lg font-bold text-foreground">
-                      {stat === 'Total Revenue' && '$12,450'}
+                      {stat === 'Total Revenue' && '₹12,450'}
                       {stat === 'Orders' && '156'}
                       {stat === 'Customers' && '89'}
                     </p>
@@ -333,7 +333,7 @@ function ThemeContent() {
                 {[1, 2, 3].map((i) => (
                   <div key={i} className="flex items-center justify-between border-b py-2 text-sm last:border-0">
                     <span className="text-foreground">Order #{1000 + i}</span>
-                    <span className="text-muted-foreground">$45.00</span>
+                    <span className="text-muted-foreground">₹45.00</span>
                   </div>
                 ))}
               </div>

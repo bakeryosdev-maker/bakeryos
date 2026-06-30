@@ -6,6 +6,7 @@ import { Save, Loader2 } from 'lucide-react';
 import { Input, Select, Textarea } from '@/components/ui/input';
 import { Toggle } from '@/components/ui/toggle';
 import { useToast } from '@/components/ui/toast';
+import { createIngredient } from '@/lib/supabase/production-actions';
 
 interface NewIngredientData {
   name: string;
@@ -56,15 +57,28 @@ function NewIngredientForm() {
     return Object.keys(errs).length === 0;
   }, [data]);
 
-  const handleSave = useCallback(() => {
+  const handleSave = useCallback(async () => {
     if (!validate()) return;
     setSaving(true);
-    setTimeout(() => {
-      setSaving(false);
+    try {
+      await createIngredient({
+        name: data.name,
+        sku: data.sku || undefined,
+        category: data.category || undefined,
+        unit: data.unit,
+        cost_per_unit: data.costPerUnit ? Number(data.costPerUnit) : undefined,
+        stock_quantity: data.stockQuantity ? Number(data.stockQuantity) : undefined,
+        minimum_stock: data.minimumStock ? Number(data.minimumStock) : undefined,
+        is_active: data.isActive,
+      });
       showToast('success', 'Ingredient saved!');
       setTimeout(() => router.push('/production/ingredients'), 1000);
-    }, 1000);
-  }, [validate, showToast, router]);
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : 'Failed to save ingredient';
+      showToast('error', message);
+      setSaving(false);
+    }
+  }, [validate, data, showToast, router]);
 
   return (
     <div className="rounded-xl border bg-card shadow-sm">

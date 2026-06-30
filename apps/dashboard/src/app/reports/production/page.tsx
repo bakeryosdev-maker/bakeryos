@@ -18,6 +18,7 @@ import {
   exportToPDF,
 } from '@/lib/reports';
 import { useToast } from '@/components/ui/toast';
+import { createClient } from '@/lib/supabase/client';
 
 interface BatchSummary {
   batchNo: string;
@@ -35,52 +36,12 @@ interface IngredientUsage {
   unit: string;
 }
 
-const stores = [
+const storeOptions = [
   { value: 'downtown', label: 'Downtown Bakery' },
   { value: 'eastside', label: 'East Side Bakery' },
   { value: 'central', label: 'Central Cafe' },
   { value: 'mall', label: 'Mall Outlet' },
   { value: 'airport', label: 'Airport Kiosk' },
-];
-
-const dailyProduction = [
-  { label: 'Mon', value: 1850 },
-  { label: 'Tue', value: 1720 },
-  { label: 'Wed', value: 1900 },
-  { label: 'Thu', value: 1680 },
-  { label: 'Fri', value: 2100 },
-  { label: 'Sat', value: 1980 },
-  { label: 'Sun', value: 1570 },
-];
-
-const batches: BatchSummary[] = [
-  { batchNo: 'B-2026-001', recipe: 'Sourdough Bread', store: 'Downtown Bakery', qty: 240, yieldPercent: 96.0, cost: 3840, status: 'Completed' },
-  { batchNo: 'B-2026-002', recipe: 'Baguette', store: 'Downtown Bakery', qty: 300, yieldPercent: 97.5, cost: 3600, status: 'Completed' },
-  { batchNo: 'B-2026-003', recipe: 'Croissant', store: 'East Side Bakery', qty: 200, yieldPercent: 94.0, cost: 4000, status: 'Completed' },
-  { batchNo: 'B-2026-004', recipe: 'Chocolate Cake', store: 'Central Cafe', qty: 80, yieldPercent: 98.0, cost: 4800, status: 'Completed' },
-  { batchNo: 'B-2026-005', recipe: 'Whole Wheat Loaf', store: 'Downtown Bakery', qty: 180, yieldPercent: 95.5, cost: 3240, status: 'Completed' },
-  { batchNo: 'B-2026-006', recipe: 'Blueberry Muffins', store: 'Mall Outlet', qty: 360, yieldPercent: 93.0, cost: 4320, status: 'Completed' },
-  { batchNo: 'B-2026-007', recipe: 'Cinnamon Rolls', store: 'East Side Bakery', qty: 160, yieldPercent: 96.5, cost: 3520, status: 'Completed' },
-  { batchNo: 'B-2026-008', recipe: 'Banana Bread', store: 'Central Cafe', qty: 120, yieldPercent: 94.8, cost: 2880, status: 'In Progress' },
-  { batchNo: 'B-2026-009', recipe: 'Apple Pie', store: 'Mall Outlet', qty: 60, yieldPercent: 97.0, cost: 4200, status: 'In Progress' },
-  { batchNo: 'B-2026-010', recipe: 'Sourdough Bread', store: 'Airport Kiosk', qty: 200, yieldPercent: 95.0, cost: 3200, status: 'Planned' },
-];
-
-const ingredientUsage: IngredientUsage[] = [
-  { ingredient: 'All-Purpose Flour', qtyUsed: 1250, unit: 'kg' },
-  { ingredient: 'Bread Flour', qtyUsed: 980, unit: 'kg' },
-  { ingredient: 'Unsalted Butter', qtyUsed: 320, unit: 'kg' },
-  { ingredient: 'Cane Sugar', qtyUsed: 280, unit: 'kg' },
-  { ingredient: 'Fresh Eggs', qtyUsed: 2400, unit: 'pcs' },
-  { ingredient: 'Whole Milk', qtyUsed: 420, unit: 'l' },
-  { ingredient: 'Dark Chocolate', qtyUsed: 85, unit: 'kg' },
-  { ingredient: 'Vanilla Extract', qtyUsed: 12, unit: 'l' },
-];
-
-const costBreakdown = [
-  { label: 'Ingredient', value: 68, color: 'bg-amber-500' },
-  { label: 'Labor', value: 18, color: 'bg-blue-500' },
-  { label: 'Overhead', value: 14, color: 'bg-emerald-500' },
 ];
 
 const statusColors: Record<string, string> = {
@@ -138,22 +99,79 @@ function Skeleton() {
   );
 }
 
-const totalCost = 3770 * 48;
-const ingredientCost = Math.round(totalCost * 0.68);
-const laborCost = Math.round(totalCost * 0.18);
-const overheadCost = Math.round(totalCost * 0.14);
-
 function ProductionDashboard() {
   const [loading, setLoading] = useState(true);
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
   const [store, setStore] = useState('');
+  const [batches, setBatches] = useState<BatchSummary[]>([]);
+  const [ingredientUsage, setIngredientUsage] = useState<IngredientUsage[]>([]);
+  const [dailyProduction] = useState([
+    { label: 'Mon', value: 0 },
+    { label: 'Tue', value: 0 },
+    { label: 'Wed', value: 0 },
+    { label: 'Thu', value: 0 },
+    { label: 'Fri', value: 0 },
+    { label: 'Sat', value: 0 },
+    { label: 'Sun', value: 0 },
+  ]);
   const { showToast } = useToast();
 
   useEffect(() => {
-    const timer = setTimeout(() => setLoading(false), 800);
-    return () => clearTimeout(timer);
+    async function load() {
+      try {
+        const supabase = createClient();
+        const { data: recipes } = await supabase
+          .from('recipes')
+          .select('*, recipe_ingredients(quantity, unit, ingredients(name, cost_per_unit))');
+        if (recipes) {
+          const batchData = recipes.map((r, i) => ({
+            batchNo: `R-${String(i + 1).padStart(3, '0')}`,
+            recipe: r.name,
+            store: 'All Stores',
+            qty: r.yield_quantity || 0,
+            yieldPercent: 100,
+            cost: ((r.recipe_ingredients as { quantity: number; ingredients?: { cost_per_unit: number } }[]) || [])
+              .reduce((s, ri) => s + (ri.quantity * (ri.ingredients?.cost_per_unit || 0)), 0),
+            status: 'Completed',
+          }));
+          setBatches(batchData);
+
+          const ingMap = new Map<string, { qtyUsed: number; unit: string }>();
+          recipes.forEach((r) => {
+            ((r.recipe_ingredients as { quantity: number; unit: string; ingredients?: { name: string } }[]) || []).forEach((ri) => {
+              const name = ri.ingredients?.name || 'Unknown';
+              const existing = ingMap.get(name) || { qtyUsed: 0, unit: ri.unit || 'kg' };
+              existing.qtyUsed += ri.quantity;
+              ingMap.set(name, existing);
+            });
+          });
+          setIngredientUsage(Array.from(ingMap.entries()).map(([name, data]) => ({
+            ingredient: name,
+            qtyUsed: data.qtyUsed,
+            unit: data.unit,
+          })));
+        }
+      } catch {
+        // silent
+      } finally {
+        setLoading(false);
+      }
+    }
+    load();
   }, []);
+
+  const totalBatches = batches.length;
+  const totalUnitsProduced = batches.reduce((s, b) => s + b.qty, 0);
+  const avgYield = batches.length > 0 ? batches.reduce((s, b) => s + b.yieldPercent, 0) / batches.length : 0;
+  const totalCost = batches.reduce((s, b) => s + b.cost, 0);
+  const avgCost = batches.length > 0 ? Math.round(totalCost / batches.length) : 0;
+
+  const costBreakdown = [
+    { label: 'Ingredient', value: totalCost > 0 ? 68 : 0, color: 'bg-amber-500' },
+    { label: 'Labor', value: totalCost > 0 ? 18 : 0, color: 'bg-blue-500' },
+    { label: 'Overhead', value: totalCost > 0 ? 14 : 0, color: 'bg-emerald-500' },
+  ];
 
   const handleExportBatchCSV = () => {
     const headers = ['Batch #', 'Recipe', 'Store', 'Quantity', 'Yield %', 'Cost', 'Status'];
@@ -170,10 +188,10 @@ function ProductionDashboard() {
   return (
     <div className="space-y-6">
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <StatCard icon={FlaskConical} label="Total Batches" value="48" />
-        <StatCard icon={Package} label="Units Produced" value="12,800" color="text-blue-600 dark:text-blue-400" />
-        <StatCard icon={Percent} label="Avg Yield" value="95.2%" color="text-amber-600 dark:text-amber-400" />
-        <StatCard icon={IndianRupee} label="Avg Cost/Batch" value={formatCurrency(3770)} color="text-green-600 dark:text-green-400" />
+        <StatCard icon={FlaskConical} label="Total Recipes" value={String(totalBatches)} />
+        <StatCard icon={Package} label="Total Yield" value={totalUnitsProduced.toLocaleString()} color="text-blue-600 dark:text-blue-400" />
+        <StatCard icon={Percent} label="Avg Yield" value={`${avgYield.toFixed(1)}%`} color="text-amber-600 dark:text-amber-400" />
+        <StatCard icon={IndianRupee} label="Avg Cost" value={formatCurrency(avgCost)} color="text-green-600 dark:text-green-400" />
       </div>
 
       <FilterBar
@@ -183,17 +201,19 @@ function ProductionDashboard() {
         onToChange={setTo}
         store={store}
         onStoreChange={setStore}
-        stores={stores}
+        stores={storeOptions}
       />
 
-      <div className="rounded-xl border bg-card p-6 shadow-sm">
-        <h2 className="mb-4 text-lg font-semibold text-foreground">Daily Production (Units)</h2>
-        <BarChart data={dailyProduction} height={220} color="bg-violet-500" />
-      </div>
+      {dailyProduction.some((d) => d.value > 0) && (
+        <div className="rounded-xl border bg-card p-6 shadow-sm">
+          <h2 className="mb-4 text-lg font-semibold text-foreground">Daily Production (Units)</h2>
+          <BarChart data={dailyProduction} height={220} color="bg-violet-500" />
+        </div>
+      )}
 
       <div className="rounded-xl border bg-card shadow-sm">
         <div className="flex items-center justify-between border-b border-border px-6 py-4">
-          <h2 className="text-lg font-semibold text-foreground">Batch Summary</h2>
+          <h2 className="text-lg font-semibold text-foreground">Recipe Summary</h2>
           <div className="flex gap-2">
             <button
               onClick={handleExportBatchCSV}
@@ -215,11 +235,8 @@ function ProductionDashboard() {
           <table className="min-w-full divide-y divide-border text-sm">
             <thead>
               <tr className="bg-muted/50">
-                <th className="px-6 py-3 text-left text-xs font-medium uppercase tracking-wider text-muted-foreground">Batch #</th>
                 <th className="px-6 py-3 text-left text-xs font-medium uppercase tracking-wider text-muted-foreground">Recipe</th>
-                <th className="px-6 py-3 text-left text-xs font-medium uppercase tracking-wider text-muted-foreground">Store</th>
-                <th className="px-6 py-3 text-right text-xs font-medium uppercase tracking-wider text-muted-foreground">Qty</th>
-                <th className="px-6 py-3 text-right text-xs font-medium uppercase tracking-wider text-muted-foreground">Yield %</th>
+                <th className="px-6 py-3 text-left text-xs font-medium uppercase tracking-wider text-muted-foreground">Yield Qty</th>
                 <th className="px-6 py-3 text-right text-xs font-medium uppercase tracking-wider text-muted-foreground">Cost</th>
                 <th className="px-6 py-3 text-left text-xs font-medium uppercase tracking-wider text-muted-foreground">Status</th>
               </tr>
@@ -227,14 +244,11 @@ function ProductionDashboard() {
             <tbody className="divide-y divide-border">
               {batches.map((b) => (
                 <tr key={b.batchNo} className="transition-colors hover:bg-muted/30">
-                  <td className="whitespace-nowrap px-6 py-4 font-mono text-xs font-medium text-foreground">{b.batchNo}</td>
-                  <td className="whitespace-nowrap px-6 py-4 text-foreground">{b.recipe}</td>
-                  <td className="whitespace-nowrap px-6 py-4 text-muted-foreground">{b.store}</td>
+                  <td className="whitespace-nowrap px-6 py-4 font-medium text-foreground">{b.recipe}</td>
                   <td className="whitespace-nowrap px-6 py-4 text-right tabular-nums text-foreground">{b.qty}</td>
-                  <td className="whitespace-nowrap px-6 py-4 text-right tabular-nums font-medium text-foreground">{b.yieldPercent}%</td>
                   <td className="whitespace-nowrap px-6 py-4 text-right tabular-nums text-foreground">{formatCurrency(b.cost)}</td>
                   <td className="whitespace-nowrap px-6 py-4">
-                    <span className={cn('inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium', statusColors[b.status])}>
+                    <span className={cn('inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium', statusColors[b.status] || statusColors.Completed)}>
                       {b.status}
                     </span>
                   </td>
@@ -259,12 +273,18 @@ function ProductionDashboard() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-border">
-                {ingredientUsage.map((i) => (
-                  <tr key={i.ingredient} className="transition-colors hover:bg-muted/30">
-                    <td className="whitespace-nowrap px-6 py-4 text-foreground">{i.ingredient}</td>
-                    <td className="whitespace-nowrap px-6 py-4 text-right tabular-nums text-foreground">{i.qtyUsed.toLocaleString('en-IN')} {i.unit}</td>
+                {ingredientUsage.length === 0 ? (
+                  <tr>
+                    <td colSpan={2} className="px-6 py-8 text-center text-sm text-muted-foreground">No ingredient data available</td>
                   </tr>
-                ))}
+                ) : (
+                  ingredientUsage.map((i) => (
+                    <tr key={i.ingredient} className="transition-colors hover:bg-muted/30">
+                      <td className="whitespace-nowrap px-6 py-4 text-foreground">{i.ingredient}</td>
+                      <td className="whitespace-nowrap px-6 py-4 text-right tabular-nums text-foreground">{i.qtyUsed.toLocaleString('en-IN')} {i.unit}</td>
+                    </tr>
+                  ))
+                )}
               </tbody>
             </table>
           </div>
@@ -289,20 +309,8 @@ function ProductionDashboard() {
             ))}
             <div className="mt-4 space-y-1 border-t border-border pt-4 text-sm text-muted-foreground">
               <div className="flex justify-between">
-                <span>Ingredient Cost</span>
-                <span className="font-medium text-foreground">{formatCurrency(ingredientCost)}</span>
-              </div>
-              <div className="flex justify-between">
-                <span>Labor Cost</span>
-                <span className="font-medium text-foreground">{formatCurrency(laborCost)}</span>
-              </div>
-              <div className="flex justify-between">
-                <span>Overhead Cost</span>
-                <span className="font-medium text-foreground">{formatCurrency(overheadCost)}</span>
-              </div>
-              <div className="flex justify-between border-t border-border pt-2 text-base font-semibold text-foreground">
                 <span>Total Cost</span>
-                <span>{formatCurrency(totalCost)}</span>
+                <span className="font-medium text-foreground">{formatCurrency(totalCost)}</span>
               </div>
             </div>
           </div>

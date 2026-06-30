@@ -4,32 +4,19 @@ import { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { Plus, Search, Edit, Package } from 'lucide-react';
 import { cn } from '@bakeryos/ui';
+import { createClient } from '@/lib/supabase/client';
+
 interface Ingredient {
   id: string;
   name: string;
   sku: string;
   category: string;
   unit: string;
-  costPerUnit: number;
-  stockQuantity: number;
-  minimumStock: number;
-  isActive: boolean;
+  cost_per_unit: number;
+  stock_quantity: number;
+  minimum_stock: number;
+  is_active: boolean;
 }
-
-const ingredients: Ingredient[] = [
-  { id: '1', name: 'All-Purpose Flour', sku: 'ING-FLO-001', category: 'Raw Material', unit: 'kg', costPerUnit: 45, stockQuantity: 500, minimumStock: 100, isActive: true },
-  { id: '2', name: 'Granulated Sugar', sku: 'ING-SUG-002', category: 'Raw Material', unit: 'kg', costPerUnit: 40, stockQuantity: 300, minimumStock: 80, isActive: true },
-  { id: '3', name: 'Unsalted Butter', sku: 'ING-BUT-003', category: 'Raw Material', unit: 'kg', costPerUnit: 220, stockQuantity: 50, minimumStock: 30, isActive: true },
-  { id: '4', name: 'Fresh Whole Milk', sku: 'ING-MLK-004', category: 'Raw Material', unit: 'l', costPerUnit: 56, stockQuantity: 120, minimumStock: 50, isActive: true },
-  { id: '5', name: 'Large Eggs', sku: 'ING-EGG-005', category: 'Raw Material', unit: 'dozen', costPerUnit: 72, stockQuantity: 40, minimumStock: 20, isActive: true },
-  { id: '6', name: 'Vanilla Extract', sku: 'ING-VAN-006', category: 'Raw Material', unit: 'ml', costPerUnit: 3.5, stockQuantity: 2000, minimumStock: 500, isActive: true },
-  { id: '7', name: 'Cardboard Cake Box', sku: 'PKG-BOX-007', category: 'Packaging', unit: 'pcs', costPerUnit: 12, stockQuantity: 1000, minimumStock: 200, isActive: true },
-  { id: '8', name: 'Parchment Paper Roll', sku: 'PKG-PPR-008', category: 'Packaging', unit: 'pcs', costPerUnit: 85, stockQuantity: 25, minimumStock: 15, isActive: true },
-  { id: '9', name: 'Chocolate Chips', sku: 'ING-CHO-009', category: 'Raw Material', unit: 'kg', costPerUnit: 320, stockQuantity: 15, minimumStock: 25, isActive: true },
-  { id: '10', name: 'Baking Soda', sku: 'ING-BKS-010', category: 'Other', unit: 'g', costPerUnit: 0.5, stockQuantity: 5000, minimumStock: 1000, isActive: false },
-];
-
-const categories = ['All', 'Raw Material', 'Packaging', 'Other'];
 
 const categoryColors: Record<string, string> = {
   'Raw Material': 'bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400',
@@ -66,13 +53,38 @@ function Skeleton() {
 
 function IngredientsList() {
   const [loading, setLoading] = useState(true);
+  const [ingredients, setIngredients] = useState<Ingredient[]>([]);
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('All');
 
   useEffect(() => {
-    const timer = setTimeout(() => setLoading(false), 800);
-    return () => clearTimeout(timer);
+    const supabase = createClient();
+    async function fetchIngredients() {
+      const { data, error } = await supabase
+        .from('ingredients')
+        .select('id, name, sku, category, unit, cost_per_unit, stock_quantity, minimum_stock, is_active')
+        .is('deleted_at', null)
+        .order('name');
+
+      if (!error && data) {
+        setIngredients(data.map((i: Record<string, unknown>) => ({
+          id: i.id as string,
+          name: i.name as string,
+          sku: i.sku as string ?? '',
+          category: i.category as string ?? 'Other',
+          unit: i.unit as string,
+          cost_per_unit: i.cost_per_unit as number ?? 0,
+          stock_quantity: i.stock_quantity as number ?? 0,
+          minimum_stock: i.minimum_stock as number ?? 0,
+          is_active: i.is_active as boolean ?? true,
+        })));
+      }
+      setLoading(false);
+    }
+    fetchIngredients();
   }, []);
+
+  const categories = ['All', ...new Set(ingredients.map((i) => i.category).filter(Boolean))];
 
   const filtered = ingredients.filter((ing) => {
     const q = search.toLowerCase();
@@ -159,23 +171,23 @@ function IngredientsList() {
                 </td>
                 <td className="whitespace-nowrap px-4 py-3 text-sm text-foreground">{ing.unit}</td>
                 <td className="whitespace-nowrap px-4 py-3 text-right text-sm tabular-nums text-foreground">
-                  {'\u20B9'}{ing.costPerUnit.toFixed(2)}
+                  {'\u20B9'}{ing.cost_per_unit.toFixed(2)}
                 </td>
                 <td className={cn(
                   'whitespace-nowrap px-4 py-3 text-right text-sm tabular-nums',
-                  ing.stockQuantity < ing.minimumStock ? 'text-destructive font-medium' : 'text-foreground',
+                  ing.stock_quantity < ing.minimum_stock ? 'text-destructive font-medium' : 'text-foreground',
                 )}>
-                  {ing.stockQuantity}
+                  {ing.stock_quantity}
                 </td>
-                <td className="whitespace-nowrap px-4 py-3 text-right text-sm tabular-nums text-muted-foreground">{ing.minimumStock}</td>
+                <td className="whitespace-nowrap px-4 py-3 text-right text-sm tabular-nums text-muted-foreground">{ing.minimum_stock}</td>
                 <td className="whitespace-nowrap px-4 py-3">
                   <span className={cn(
                     'inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium',
-                    ing.isActive
+                    ing.is_active
                       ? 'bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400'
                       : 'bg-gray-100 text-gray-600 dark:bg-gray-800 dark:text-gray-400',
                   )}>
-                    {ing.isActive ? 'Active' : 'Inactive'}
+                    {ing.is_active ? 'Active' : 'Inactive'}
                   </span>
                 </td>
                 <td className="whitespace-nowrap px-4 py-3 text-right">

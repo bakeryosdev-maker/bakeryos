@@ -7,6 +7,7 @@ import { cn } from '@bakeryos/ui';
 import { Tabs, TabList, Tab, TabPanel } from '@/components/ui/tabs';
 import { Input, Select, Textarea } from '@/components/ui/input';
 import { useToast } from '@/components/ui/toast';
+import { createStore } from '@/lib/supabase/actions';
 
 interface NewStoreData {
   name: string;
@@ -42,12 +43,11 @@ const timezones = [
 ];
 
 const storeTypes = [
-  'Retail',
-  'Warehouse',
-  'Kiosk',
-  'Cafe',
-  'Bakery',
-  'Outlet',
+  { value: 'retail', label: 'Retail' },
+  { value: 'warehouse', label: 'Warehouse' },
+  { value: 'kiosk', label: 'Kiosk' },
+  { value: 'food_truck', label: 'Food Truck' },
+  { value: 'popup', label: 'Popup' },
 ];
 
 const allFeatures = ['Dine In', 'Takeaway', 'Delivery', 'Drive Through', 'Parking'];
@@ -123,8 +123,8 @@ function GeneralTab({
         >
           <option value="">Select type</option>
           {storeTypes.map((t) => (
-            <option key={t} value={t}>
-              {t}
+            <option key={t.value} value={t.value}>
+              {t.label}
             </option>
           ))}
         </Select>
@@ -278,7 +278,7 @@ function NewStoreForm() {
     city: '',
     state: '',
     zip: '',
-    country: 'United States',
+    country: 'IN',
     features: [],
     openingDate: '',
   });
@@ -304,15 +304,38 @@ function NewStoreForm() {
     return Object.keys(errs).length === 0;
   }, [data]);
 
-  const handleSave = useCallback(() => {
+  const handleSave = useCallback(async () => {
     if (!validate()) return;
     setSaving(true);
-    setTimeout(() => {
-      setSaving(false);
+    try {
+      await createStore({
+        name: data.name,
+        slug: data.slug,
+        store_type: data.type || undefined,
+        timezone: data.timezone || 'UTC',
+        phone: data.phone || undefined,
+        email: data.email || undefined,
+        street: data.street || undefined,
+        city: data.city || undefined,
+        state: data.state || undefined,
+        zip: data.zip || undefined,
+        country: data.country || undefined,
+        opening_date: data.openingDate || undefined,
+        has_dine_in: data.features.includes('Dine In'),
+        has_takeaway: data.features.includes('Takeaway'),
+        has_delivery: data.features.includes('Delivery'),
+        has_drive_through: data.features.includes('Drive Through'),
+        has_parking: data.features.includes('Parking'),
+      });
+
       showToast('success', 'Store created successfully!');
       router.push('/stores');
-    }, 1000);
-  }, [validate, showToast, router]);
+    } catch (err) {
+      showToast('error', err instanceof Error ? err.message : 'Failed to create store');
+    } finally {
+      setSaving(false);
+    }
+  }, [validate, data, showToast, router]);
 
   return (
     <div className="rounded-xl border bg-card shadow-sm">

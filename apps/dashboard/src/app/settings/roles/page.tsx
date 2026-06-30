@@ -7,6 +7,10 @@ import {
 } from 'lucide-react';
 import Link from 'next/link';
 import { useToast } from '@/components/ui/toast';
+import { createClient } from '@/lib/supabase/client';
+import { createRole, deleteRole } from '@/lib/supabase/actions';
+
+const ORG_ID = 'e78d52bb-7fe8-4a1d-be34-d4a11cc3428f';
 
 interface RoleData {
   id: string;
@@ -24,14 +28,6 @@ interface NewRoleForm {
   slug: string;
   description: string;
 }
-
-const roles: RoleData[] = [
-  { id: '1', name: 'Admin', slug: 'admin', description: 'Full system access with all permissions', priority: 100, users: 2, permissions: ['products.view', 'products.create', 'products.edit', 'products.delete', 'orders.view', 'orders.create', 'orders.edit', 'orders.cancel', 'inventory.view', 'inventory.edit', 'inventory.transfer', 'employees.view', 'employees.create', 'employees.edit', 'employees.delete', 'stores.view', 'stores.edit', 'suppliers.view', 'suppliers.create', 'suppliers.edit', 'cash.view', 'cash.edit', 'production.view', 'production.edit', 'reports.view', 'reports.export', 'reconciliation.view', 'reconciliation.edit', 'settings.view', 'settings.edit', 'roles.manage', 'permissions.manage', 'audit.view', 'backup.manage', 'users.manage'], isSystem: true },
-  { id: '2', name: 'Manager', slug: 'manager', description: 'Operational access to most modules', priority: 50, users: 3, permissions: ['products.view', 'products.create', 'products.edit', 'orders.view', 'orders.create', 'orders.edit', 'orders.cancel', 'inventory.view', 'inventory.edit', 'inventory.transfer', 'employees.view', 'stores.view', 'suppliers.view', 'cash.view', 'cash.edit', 'production.view', 'production.edit', 'reports.view', 'reports.export', 'reconciliation.view', 'reconciliation.edit', 'settings.view'], isSystem: true },
-  { id: '3', name: 'Staff', slug: 'staff', description: 'Basic access for daily operations', priority: 10, users: 8, permissions: ['products.view', 'orders.view', 'orders.create', 'inventory.view', 'cash.view', 'production.view'], isSystem: true },
-  { id: '4', name: 'Store Manager', slug: 'store-manager', description: 'Full operational control per store location', priority: 60, users: 5, permissions: ['products.view', 'products.create', 'products.edit', 'orders.view', 'orders.create', 'orders.edit', 'orders.cancel', 'inventory.view', 'inventory.edit', 'employees.view', 'stores.view', 'cash.view', 'cash.edit', 'production.view', 'reports.view', 'reports.export'], isSystem: false },
-  { id: '5', name: 'Accountant', slug: 'accountant', description: 'Financial and reconciliation access', priority: 40, users: 2, permissions: ['products.view', 'orders.view', 'inventory.view', 'cash.view', 'cash.edit', 'reports.view', 'reports.export', 'reconciliation.view', 'reconciliation.edit', 'settings.view'], isSystem: false },
-];
 
 const permissionModules = [
   { key: 'products', label: 'Products', color: 'bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-400' },
@@ -81,27 +77,114 @@ function SkeletonRow() {
 
 function PageContent() {
   const [loaded, setLoaded] = useState(false);
+  const [roles, setRoles] = useState<RoleData[]>([]);
   const [showModal, setShowModal] = useState(false);
   const [form, setForm] = useState<NewRoleForm>({ name: '', slug: '', description: '' });
   const { showToast } = useToast();
 
   useEffect(() => {
-    const timer = setTimeout(() => setLoaded(true), 800);
-    return () => clearTimeout(timer);
-  }, []);
+    async function load() {
+      try {
+        const supabase = createClient();
+        const { data: rolesData } = await supabase
+          .from('roles')
+          .select('*')
+          .eq('organization_id', ORG_ID)
+          .order('priority', { ascending: false });
+        if (!rolesData) { setLoaded(true); return; }
 
-  const handleCreate = () => {
+        const { data: permLinks } = await supabase
+          .from('role_permissions')
+          .select('role_id, permission_id');
+        const { data: allPerms } = await supabase
+          .from('permissions')
+          .select('id, code');
+        const { data: profilesData } = await supabase
+          .from('profiles')
+          .select('id, role');
+
+        const permMap = new Map<string, string>();
+        allPerms?.forEach((p) => permMap.set(p.id, p.code));
+
+        const rolePermMap = new Map<string, string[]>();
+        permLinks?.forEach((rp) => {
+          const code = permMap.get(rp.permission_id);
+          if (code) {
+            const arr = rolePermMap.get(rp.role_id) || [];
+            arr.push(code);
+            rolePermMap.set(rp.role_id, arr);
+          }
+        });
+
+        setRoles(rolesData.map((r) => {
+          const perms = rolePermMap.get(r.id) || [];
+          const userCount = profilesData?.filter((p) => p.role === r.slug).length || 0;
+          return {
+            id: r.id,
+            name: r.name,
+            slug: r.slug,
+            description: r.description || '',
+            priority: r.priority || 0,
+            users: userCount,
+            permissions: perms,
+            isSystem: r.is_system || false,
+          };
+        }));
+      } catch {
+        showToast('error', 'Failed to load roles');
+      } finally {
+        setLoaded(true);
+      }
+    }
+    load();
+  }, [showToast]);
+
+  const handleCreate = async () => {
     if (!form.name.trim()) {
       showToast('error', 'Role name is required');
       return;
     }
-    showToast('success', `Role "${form.name}" created successfully`);
-    setShowModal(false);
-    setForm({ name: '', slug: '', description: '' });
+    try {
+      await createRole({
+        organization_id: ORG_ID,
+        name: form.name,
+        slug: form.slug || form.name.toLowerCase().replace(/\s+/g, '-'),
+        description: form.description,
+      });
+      showToast('success', `Role "${form.name}" created successfully`);
+      setShowModal(false);
+      setForm({ name: '', slug: '', description: '' });
+      const supabase = createClient();
+      const { data: rolesData } = await supabase
+        .from('roles')
+        .select('*')
+        .eq('organization_id', ORG_ID)
+        .order('priority', { ascending: false });
+      if (rolesData) {
+        setRoles(rolesData.map((r) => ({
+          id: r.id,
+          name: r.name,
+          slug: r.slug,
+          description: r.description || '',
+          priority: r.priority || 0,
+          users: 0,
+          permissions: [],
+          isSystem: r.is_system || false,
+        })));
+      }
+    } catch {
+      showToast('error', 'Failed to create role');
+    }
   };
 
-  const handleDelete = (name: string) => {
-    showToast('info', `"${name}" deleted. Use API for persistence.`);
+  const handleDelete = async (id: string, name: string) => {
+    try {
+      await deleteRole(id);
+      setRoles((prev) => prev.filter((r) => r.id !== id));
+      showToast('info', `"${name}" deleted`);
+    } catch {
+      showToast('error', 'Failed to delete role');
+    }
   };
 
   if (!loaded) {
@@ -132,7 +215,6 @@ function PageContent() {
 
   return (
     <div className="space-y-6">
-      {/* Breadcrumb */}
       <nav className="flex items-center gap-1.5 text-sm text-muted-foreground">
         <Link href="/settings" className="transition-colors hover:text-foreground">Dashboard</Link>
         <ChevronRight className="h-3.5 w-3.5" />
@@ -141,7 +223,6 @@ function PageContent() {
         <span className="text-foreground">Roles</span>
       </nav>
 
-      {/* Header */}
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1 className="flex items-center gap-3 text-3xl font-bold text-foreground">
@@ -159,7 +240,6 @@ function PageContent() {
         </button>
       </div>
 
-      {/* Table */}
       <div className="overflow-x-auto rounded-xl border bg-card shadow-sm">
         <table className="min-w-full divide-y divide-border">
           <thead>
@@ -238,7 +318,7 @@ function PageContent() {
                           <Edit3 className="h-4 w-4" />
                         </button>
                         <button
-                          onClick={() => handleDelete(role.name)}
+                          onClick={() => handleDelete(role.id, role.name)}
                           className="rounded-lg p-2 text-muted-foreground transition-colors hover:bg-accent hover:text-red-600"
                           title="Delete role"
                         >
@@ -254,7 +334,6 @@ function PageContent() {
         </table>
       </div>
 
-      {/* Permission Summary Cards */}
       <div>
         <h2 className="mb-3 text-lg font-semibold text-foreground">Permission Summary</h2>
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
@@ -285,7 +364,6 @@ function PageContent() {
         </div>
       </div>
 
-      {/* Create Role Modal */}
       {showModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
           <div className="w-full max-w-md rounded-xl border bg-card p-6 shadow-2xl">

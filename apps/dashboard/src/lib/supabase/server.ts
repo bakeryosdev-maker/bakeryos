@@ -12,6 +12,9 @@ export function createClient() {
         getAll() {
           return cookieStore.getAll();
         },
+        get(name: string) {
+          return cookieStore.get(name)?.value ?? null;
+        },
         setAll(cookiesToSet: { name: string; value: string; options?: Record<string, unknown> }[]) {
           cookiesToSet.forEach(({ name, value, options }) => {
             cookieStore.set(name, value, options);

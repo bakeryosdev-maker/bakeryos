@@ -9,15 +9,36 @@ import {
   ListOrdered,
   Plus,
   Trash2,
+  Package,
 } from 'lucide-react';
 import { cn } from '@bakeryos/ui';
 import { Tabs, TabList, Tab, TabPanel } from '@/components/ui/tabs';
 import { Input, Select, Textarea } from '@/components/ui/input';
 import { Toggle } from '@/components/ui/toggle';
 import { useToast } from '@/components/ui/toast';
+import { createClient } from '@/lib/supabase/client';
+
+interface Product {
+  id: string;
+  name: string;
+  description: string | null;
+  weight: number | null;
+  weight_unit: string | null;
+  unit: string | null;
+  preparation_time: number | null;
+}
+
+interface MasterIngredient {
+  id: string;
+  name: string;
+  category: string;
+  unit: string;
+  code: string;
+}
 
 interface Ingredient {
-  ingredientName: string;
+  ingredient_id: string;
+  ingredient_name: string;
   quantity: string;
   unit: string;
   wastage: string;
@@ -25,46 +46,25 @@ interface Ingredient {
 
 interface NewRecipeData {
   name: string;
-  productName: string;
+  product_id: string;
   description: string;
-  yieldQuantity: string;
-  yieldUnit: string;
-  prepTime: string;
-  cookTime: string;
-  isActive: boolean;
+  yield_quantity: string;
+  yield_unit: string;
+  prep_time: string;
+  cook_time: string;
+  is_active: boolean;
   ingredients: Ingredient[];
 }
-
-const productOptions = [
-  'Sourdough Loaf',
-  'Butter Croissant',
-  'Chocolate Cake',
-  'Baguette',
-  'Whole Wheat Bread',
-  'Focaccia',
-  'Cinnamon Roll',
-  'Brioche Bun',
-];
 
 const yieldUnitOptions = [
   { value: 'unit', label: 'Unit' },
   { value: 'kg', label: 'kg' },
+  { value: 'g', label: 'g' },
   { value: 'l', label: 'L' },
   { value: 'pcs', label: 'Pieces' },
   { value: 'dozen', label: 'Dozen' },
-];
-
-const ingredientOptions = [
-  'All-Purpose Flour',
-  'Bread Flour',
-  'Sugar',
-  'Butter',
-  'Eggs',
-  'Milk',
-  'Baking Powder',
-  'Salt',
-  'Yeast',
-  'Vanilla Extract',
+  { value: 'loaf', label: 'Loaf' },
+  { value: 'tray', label: 'Tray' },
 ];
 
 const ingredientUnitOptions = [
@@ -74,6 +74,9 @@ const ingredientUnitOptions = [
   { value: 'l', label: 'L' },
   { value: 'pcs', label: 'Pieces' },
   { value: 'dozen', label: 'Dozen' },
+  { value: 'tsp', label: 'tsp' },
+  { value: 'tbsp', label: 'tbsp' },
+  { value: 'cup', label: 'Cup' },
 ];
 
 const tabs = [
@@ -106,10 +109,14 @@ function DetailsTab({
   data,
   onChange,
   errors,
+  products,
+  onSelectProduct,
 }: {
   data: NewRecipeData;
   onChange: (updates: Partial<NewRecipeData>) => void;
   errors: Record<string, string>;
+  products: Product[];
+  onSelectProduct: (productId: string) => void;
 }) {
   return (
     <div className="space-y-8">
@@ -119,18 +126,29 @@ function DetailsTab({
           value={data.name}
           onChange={(e) => onChange({ name: e.target.value })}
           error={errors.name}
-          placeholder="Sourdough Bread"
+          placeholder="Honey Cake Recipe"
         />
-        <Select
-          label="Product"
-          value={data.productName}
-          onChange={(e) => onChange({ productName: e.target.value })}
-        >
-          <option value="">Select product</option>
-          {productOptions.map((p) => (
-            <option key={p} value={p}>{p}</option>
-          ))}
-        </Select>
+        <div className="space-y-1.5">
+          <label className="text-sm font-medium text-foreground">Product</label>
+          <select
+            value={data.product_id}
+            onChange={(e) => {
+              onChange({ product_id: e.target.value });
+              onSelectProduct(e.target.value);
+            }}
+            className={cn(
+              'flex h-10 w-full rounded-lg border border-input bg-background px-3 py-2 text-sm text-foreground',
+              'placeholder:text-muted-foreground transition-colors',
+              'focus:outline-none focus:ring-2 focus:ring-ring focus:border-transparent',
+            )}
+          >
+            <option value="">Select product</option>
+            {products.map((p) => (
+              <option key={p.id} value={p.id}>{p.name}</option>
+            ))}
+          </select>
+          {errors.product_id && <p className="text-xs text-destructive">{errors.product_id}</p>}
+        </div>
         <div className="sm:col-span-2">
           <Textarea
             label="Description"
@@ -144,14 +162,14 @@ function DetailsTab({
           label="Yield Quantity"
           type="number"
           min={0}
-          value={data.yieldQuantity}
-          onChange={(e) => onChange({ yieldQuantity: e.target.value })}
+          value={data.yield_quantity}
+          onChange={(e) => onChange({ yield_quantity: e.target.value })}
           placeholder="1"
         />
         <Select
           label="Yield Unit"
-          value={data.yieldUnit}
-          onChange={(e) => onChange({ yieldUnit: e.target.value })}
+          value={data.yield_unit}
+          onChange={(e) => onChange({ yield_unit: e.target.value })}
         >
           <option value="">Select unit</option>
           {yieldUnitOptions.map((u) => (
@@ -164,8 +182,8 @@ function DetailsTab({
             <input
               type="number"
               min={0}
-              value={data.prepTime}
-              onChange={(e) => onChange({ prepTime: e.target.value })}
+              value={data.prep_time}
+              onChange={(e) => onChange({ prep_time: e.target.value })}
               placeholder="30"
               className={cn(
                 'flex h-10 w-full rounded-l-lg border border-input bg-background px-3 py-2 text-sm text-foreground',
@@ -184,8 +202,8 @@ function DetailsTab({
             <input
               type="number"
               min={0}
-              value={data.cookTime}
-              onChange={(e) => onChange({ cookTime: e.target.value })}
+              value={data.cook_time}
+              onChange={(e) => onChange({ cook_time: e.target.value })}
               placeholder="45"
               className={cn(
                 'flex h-10 w-full rounded-l-lg border border-input bg-background px-3 py-2 text-sm text-foreground',
@@ -200,8 +218,8 @@ function DetailsTab({
         </div>
         <div className="flex items-start pt-6">
           <Toggle
-            checked={data.isActive}
-            onChange={(v) => onChange({ isActive: v })}
+            checked={data.is_active}
+            onChange={(v) => onChange({ is_active: v })}
             label="Active"
           />
         </div>
@@ -213,15 +231,19 @@ function DetailsTab({
 function IngredientsTab({
   data,
   onChange,
+  masterIngredients,
 }: {
   data: NewRecipeData;
   onChange: (updates: Partial<NewRecipeData>) => void;
+  masterIngredients: MasterIngredient[];
 }) {
+  const categories = [...new Set(masterIngredients.map((i) => i.category))].sort();
+
   const addIngredient = () => {
     onChange({
       ingredients: [
         ...data.ingredients,
-        { ingredientName: '', quantity: '', unit: 'g', wastage: '0' },
+        { ingredient_id: '', ingredient_name: '', quantity: '', unit: 'g', wastage: '0' },
       ],
     });
   };
@@ -259,7 +281,7 @@ function IngredientsTab({
             <thead>
               <tr className="bg-muted/50">
                 <th className="px-3 py-2 text-left text-xs font-medium text-muted-foreground">Ingredient</th>
-                <th className="px-3 py-2 text-left text-xs font-medium text-muted-foreground">Quantity</th>
+                <th className="px-3 py-2 text-left text-xs font-medium text-muted-foreground">Qty</th>
                 <th className="px-3 py-2 text-left text-xs font-medium text-muted-foreground">Unit</th>
                 <th className="px-3 py-2 text-left text-xs font-medium text-muted-foreground">Wastage %</th>
                 <th className="px-3 py-2 text-right text-xs font-medium text-muted-foreground">Actions</th>
@@ -270,13 +292,30 @@ function IngredientsTab({
                 <tr key={index} className="hover:bg-muted/30">
                   <td className="px-3 py-2">
                     <select
-                      value={ingredient.ingredientName}
-                      onChange={(e) => updateIngredient(index, { ingredientName: e.target.value })}
+                      value={ingredient.ingredient_id}
+                      onChange={(e) => {
+                        const selected = masterIngredients.find((m) => m.id === e.target.value);
+                        if (selected) {
+                          updateIngredient(index, {
+                            ingredient_id: selected.id,
+                            ingredient_name: selected.name,
+                            unit: selected.unit?.toLowerCase() || 'g',
+                          });
+                        }
+                      }}
                       className="w-full rounded-lg border border-input bg-background px-2.5 py-1.5 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
                     >
                       <option value="">Select ingredient</option>
-                      {ingredientOptions.map((opt) => (
-                        <option key={opt} value={opt}>{opt}</option>
+                      {categories.map((cat) => (
+                        <optgroup key={cat} label={cat}>
+                          {masterIngredients
+                            .filter((m) => m.category === cat)
+                            .map((opt) => (
+                              <option key={opt.id} value={opt.id}>
+                                {opt.name} ({opt.code})
+                              </option>
+                            ))}
+                        </optgroup>
                       ))}
                     </select>
                   </td>
@@ -331,29 +370,106 @@ function IngredientsTab({
         </div>
       ) : (
         <div className="rounded-lg border border-dashed border-border py-10 text-center">
-          <p className="text-sm text-muted-foreground">No ingredients added yet. Click &quot;Add Ingredient&quot; to start.</p>
+          <Package className="mx-auto h-8 w-8 text-muted-foreground" />
+          <p className="mt-2 text-sm text-muted-foreground">No ingredients added yet.</p>
+          <p className="text-xs text-muted-foreground">Click &quot;Add Ingredient&quot; or select a product above to auto-fill.</p>
         </div>
       )}
     </div>
   );
 }
 
+async function ensureIngredients(supabase: ReturnType<typeof createClient>, orgId: string, masterIngs: MasterIngredient[]) {
+  const { data: existing } = await supabase
+    .from('ingredients')
+    .select('id, name')
+    .eq('organization_id', orgId);
+
+  const existingMap = new Map<string, string>();
+  for (const ing of existing ?? []) existingMap.set(ing.name, ing.id);
+
+  const toInsert = masterIngs
+    .filter((m) => !existingMap.has(m.name))
+    .map((m) => ({
+      organization_id: orgId,
+      name: m.name,
+      sku: m.code,
+      category: m.category,
+      unit: m.unit,
+      cost_per_unit: 0,
+      is_active: true,
+    }));
+
+  if (toInsert.length > 0) {
+    const { data: inserted } = await supabase
+      .from('ingredients')
+      .insert(toInsert)
+      .select('id, name');
+    for (const ing of inserted ?? []) existingMap.set(ing.name, ing.id);
+  }
+
+  return existingMap;
+}
+
 function NewRecipeForm() {
   const router = useRouter();
   const [data, setData] = useState<NewRecipeData>({
     name: '',
-    productName: '',
+    product_id: '',
     description: '',
-    yieldQuantity: '',
-    yieldUnit: '',
-    prepTime: '',
-    cookTime: '',
-    isActive: true,
+    yield_quantity: '',
+    yield_unit: '',
+    prep_time: '',
+    cook_time: '',
+    is_active: true,
     ingredients: [],
   });
+  const [products, setProducts] = useState<Product[]>([]);
+  const [masterIngredients, setMasterIngredients] = useState<MasterIngredient[]>([]);
+  const [orgId, setOrgId] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const { showToast } = useToast();
+
+  useEffect(() => {
+    const supabase = createClient();
+    async function load() {
+      let { data: org } = await supabase
+        .from('organizations')
+        .select('id')
+        .limit(1)
+        .single();
+
+      if (!org) {
+        const { data: newOrg } = await supabase
+          .from('organizations')
+          .insert({ name: 'Sweet Delights Bakery', slug: 'sweet-delights-bakery', is_active: true })
+          .select('id')
+          .single();
+        org = newOrg;
+      }
+
+      if (org) setOrgId(org.id);
+
+      const [{ data: prods }, { data: masterIngs }] = await Promise.all([
+        supabase
+          .from('products')
+          .select('id, name, description, weight, weight_unit, unit, preparation_time')
+          .is('deleted_at', null)
+          .order('name'),
+        supabase
+          .from('master_inventory_items')
+          .select('id, name, category, unit, code')
+          .is('deleted_at', null)
+          .order('category'),
+      ]);
+      setProducts(prods ?? []);
+      setMasterIngredients(masterIngs ?? []);
+      setLoading(false);
+    }
+    load();
+  }, []);
 
   const updateField = useCallback((updates: Partial<NewRecipeData>) => {
     setData((prev) => ({ ...prev, ...updates }));
@@ -364,22 +480,88 @@ function NewRecipeForm() {
     });
   }, []);
 
+  const handleSelectProduct = useCallback(
+    (productId: string) => {
+      const product = products.find((p) => p.id === productId);
+      if (!product) return;
+
+      setData((prev) => ({
+        ...prev,
+        name: prev.name || product.name + ' Recipe',
+        description: prev.description || product.description || '',
+        yield_quantity: prev.yield_quantity || (product.weight ? String(product.weight) : '1'),
+        yield_unit: prev.yield_unit || (product.unit?.toLowerCase() === 'pcs' ? 'pcs' : 'unit'),
+        prep_time: prev.prep_time || (product.preparation_time ? String(product.preparation_time) : ''),
+      }));
+    },
+    [products],
+  );
+
   const validate = useCallback((): boolean => {
     const errs: Record<string, string> = {};
     if (!data.name.trim()) errs.name = 'Recipe name is required';
+    if (!data.product_id) errs.product_id = 'Please select a product';
     setErrors(errs);
     return Object.keys(errs).length === 0;
   }, [data]);
 
-  const handleSave = useCallback(() => {
+  const handleSave = useCallback(async () => {
     if (!validate()) return;
     setSaving(true);
-    setTimeout(() => {
+    try {
+      const supabase = createClient();
+      if (!orgId) throw new Error('Organization not found');
+
+      const { data: recipe, error: recipeError } = await supabase
+        .from('recipes')
+        .insert({
+          organization_id: orgId,
+          name: data.name,
+          product_id: data.product_id,
+          description: data.description || null,
+          yield_quantity: parseFloat(data.yield_quantity) || 1,
+          yield_unit: data.yield_unit || 'unit',
+          prep_time: parseInt(data.prep_time) || null,
+          cook_time: parseInt(data.cook_time) || null,
+          is_active: data.is_active,
+        })
+        .select('id')
+        .single();
+
+      if (recipeError) throw recipeError;
+
+      if (data.ingredients.length > 0) {
+        const ingredientNameMap = await ensureIngredients(supabase, orgId, masterIngredients);
+
+        const recipeIngredientRows = data.ingredients
+          .filter((ing) => ing.ingredient_id && ing.quantity)
+          .map((ing, idx) => ({
+            recipe_id: recipe.id,
+            ingredient_id: ingredientNameMap.get(ing.ingredient_name) || ing.ingredient_id,
+            quantity: parseFloat(ing.quantity) || 0,
+            unit: ing.unit,
+            wastage_percentage: parseFloat(ing.wastage) || 0,
+            sort_order: idx,
+          }));
+
+        if (recipeIngredientRows.length > 0) {
+          const { error: riError } = await supabase
+            .from('recipe_ingredients')
+            .insert(recipeIngredientRows);
+          if (riError) throw riError;
+        }
+      }
+
+      showToast('success', 'Recipe created successfully!');
+      router.push('/production/recipes');
+    } catch (err) {
+      showToast('error', err instanceof Error ? err.message : 'Failed to create recipe');
+    } finally {
       setSaving(false);
-      showToast('success', 'Recipe saved!');
-      setTimeout(() => router.push('/production/recipes'), 1000);
-    }, 1000);
-  }, [validate, showToast, router]);
+    }
+  }, [validate, data, orgId, masterIngredients, showToast, router]);
+
+  if (loading) return <Skeleton />;
 
   return (
     <div className="rounded-xl border bg-card shadow-sm">
@@ -402,10 +584,20 @@ function NewRecipeForm() {
 
         <div className="p-6">
           <TabPanel value="details">
-            <DetailsTab data={data} onChange={updateField} errors={errors} />
+            <DetailsTab
+              data={data}
+              onChange={updateField}
+              errors={errors}
+              products={products}
+              onSelectProduct={handleSelectProduct}
+            />
           </TabPanel>
           <TabPanel value="ingredients">
-            <IngredientsTab data={data} onChange={updateField} />
+            <IngredientsTab
+              data={data}
+              onChange={updateField}
+              masterIngredients={masterIngredients}
+            />
           </TabPanel>
 
           <div className="mt-8 flex items-center justify-end border-t border-border pt-6">

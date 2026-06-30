@@ -10,6 +10,7 @@ const PUBLIC_ROUTES = [
 
 const PUBLIC_API_ROUTES = [
   '/api/auth/callback',
+  '/api/auth/debug',
 ];
 
 const ROLE_ROUTES: Record<string, string> = {
@@ -47,6 +48,9 @@ export async function middleware(request: NextRequest) {
         getAll() {
           return request.cookies.getAll();
         },
+        get(name: string) {
+          return request.cookies.get(name)?.value ?? null;
+        },
         setAll(cookiesToSet: { name: string; value: string; options?: Record<string, unknown> }[]) {
           cookiesToSet.forEach(({ name, value }) => request.cookies.set(name, value));
           cookiesToSet.forEach(({ name, value, options }) =>
@@ -57,7 +61,8 @@ export async function middleware(request: NextRequest) {
     },
   );
 
-  const { data: { user } } = await supabase.auth.getUser();
+  const { data: { session } } = await supabase.auth.getSession();
+  const user = session?.user ?? null;
 
   if (!user && !isPublicRoute(request.nextUrl.pathname)) {
     const url = request.nextUrl.clone();
